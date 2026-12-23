@@ -12,7 +12,9 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
+from datetime import date
 from pathlib import Path
+from typing import NamedTuple
 
 from packaging.utils import canonicalize_name
 
@@ -28,14 +30,27 @@ UPSTREAM_REQUIREMENTS = (
 )
 
 
-# Findings that cannot be fixed yet: package, locked version, and advisory. Each one
-# holds only while the advisory lists no fixed version, so the audit fails again as
-# soon as an update exists.
+class UnfixedFinding(NamedTuple):
+    """One exact advisory that has no fixed release yet."""
+
+    name: str
+    version: str
+    advisory: str
+    aliases: tuple[str, ...]
+    accepted_until: date
+
+
+# Each finding holds only for the locked version and only while the advisory lists no
+# fixed version. An advisory can miss a release, so each one also ends on a date.
 #
 # CVE-2026-137940, reviewed 2026-12-23: a crafted image can crash a process that runs
-# an ImageMath division on it. Ledger never imports Pillow. The dashboard's Streamlit
-# 1.66.1 does, and never uses ImageMath.
-UNFIXED_FINDINGS = frozenset({("pillow", "13.0.0", "CVE-2026-137940")})
+# an ImageMath division or modulo on it. Ledger never imports Pillow. The dashboard's
+# Streamlit 1.66.1 does, and never uses ImageMath.
+UNFIXED_FINDINGS = (
+    UnfixedFinding(
+        "pillow", "13.0.0", "CVE-2026-137940", ("GHSA-rr9w-vmjp-9cg9",), date(2027, 3, 31)
+    ),
+)
 
 
 class DependencyAuditError(RuntimeError):
@@ -59,11 +74,19 @@ def _dependency_rows(payload: object) -> list[Mapping[str, object]]:
 def _is_reviewed_unfixed(name: str, version: str, vulnerability: object) -> bool:
     """Accept one exact reviewed finding, and only while nobody has published a fix."""
 
-    return (
-        isinstance(vulnerability, dict)
+    # pip-audit merges records that share an alias and keeps one record's fixes. Exact
+    # aliases stop a merged record from hiding a fix or a second advisory.
+    return isinstance(vulnerability, dict) and any(
+        (name, version, vulnerability.get("id"), vulnerability.get("aliases"))
+        == (finding.name, finding.version, finding.advisory, list(finding.aliases))
         and vulnerability.get("fix_versions") == []
-        and (name, version, vulnerability.get("id")) in UNFIXED_FINDINGS
+        and _today() <= finding.accepted_until
+        for finding in UNFIXED_FINDINGS
     )
+
+
+def _today() -> date:
+    return date.today()
 
 
 def validate_audit_payload(
@@ -170,15 +193,19 @@ def main() -> int:
         return 1
 
     print(
-        "dependency-audit: exact public core lock and upstream derivative parents clean, "
-        f"apart from reviewed findings without a fix ({_unfixed_names()}); "
+        "dependency-audit: exact public core lock and upstream derivative parents clean; "
+        f"reviewed findings without a fix: {_reported_findings(payload)}; "
         "private installed package identities were not submitted."
     )
     return 0
 
 
-def _unfixed_names() -> str:
-    return ", ".join(sorted(advisory for _name, _version, advisory in UNFIXED_FINDINGS)) or "none"
+def _reported_findings(payload: object) -> str:
+    """Name the accepted findings in a payload that already passed validation."""
+
+    rows = _dependency_rows(payload)
+    reported = {str(item["id"]) for row in rows for item in row["vulns"]}  # type: ignore[attr-defined]
+    return ", ".join(sorted(reported)) or "none"
 
 
 def public_audit_versions() -> dict[str, str]:

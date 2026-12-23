@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -63,7 +64,12 @@ def test_public_audit_requires_exact_complete_clean_evidence(failure):
 
 
 def _pillow_finding(version="13.0.0", **changes):
-    finding = {"id": "CVE-2026-137940", "fix_versions": [], "aliases": [], **changes}
+    finding = {
+        "id": "CVE-2026-137940",
+        "fix_versions": [],
+        "aliases": ["GHSA-rr9w-vmjp-9cg9"],
+        **changes,
+    }
     return {
         "dependencies": [
             {"name": "safe-child", "version": "1.0", "vulns": []},
@@ -72,7 +78,8 @@ def _pillow_finding(version="13.0.0", **changes):
     }
 
 
-def test_only_the_reviewed_finding_passes_and_only_until_a_fix_exists():
+def test_only_the_reviewed_finding_passes_and_only_until_a_fix_exists(monkeypatch):
+    monkeypatch.setattr(dependency_audit, "_today", lambda: date(2026, 12, 23))
     validate_audit_payload(_pillow_finding(), expected_skips=frozenset())
 
     another = _pillow_finding()
@@ -85,6 +92,8 @@ def test_only_the_reviewed_finding_passes_and_only_until_a_fix_exists():
         _pillow_finding(fix_versions=["13.0.1"]),
         _pillow_finding(id="CVE-0000-0001"),
         _pillow_finding(version="13.0.1"),
+        _pillow_finding(aliases=["GHSA-rr9w-vmjp-9cg9", "PYSEC-0000-1"]),
+        _pillow_finding(aliases=[]),
         another,
         elsewhere,
         without_fix_evidence,
@@ -93,11 +102,23 @@ def test_only_the_reviewed_finding_passes_and_only_until_a_fix_exists():
             validate_audit_payload(payload, expected_skips=frozenset())
 
 
+def test_a_reviewed_finding_stops_passing_after_its_last_day(monkeypatch):
+    (finding,) = dependency_audit.UNFIXED_FINDINGS
+    monkeypatch.setattr(dependency_audit, "_today", lambda: finding.accepted_until)
+    validate_audit_payload(_pillow_finding(), expected_skips=frozenset())
+
+    monkeypatch.setattr(
+        dependency_audit, "_today", lambda: finding.accepted_until + timedelta(days=1)
+    )
+    with pytest.raises(DependencyAuditError):
+        validate_audit_payload(_pillow_finding(), expected_skips=frozenset())
+
+
 def test_every_reviewed_finding_names_a_version_this_lock_still_uses():
     """Catch an exception that outlives the version it was reviewed for."""
     locked = _read_lock_pins(LOCK_PATH)
-    for name, version, _advisory in dependency_audit.UNFIXED_FINDINGS:
-        assert locked[name] == version
+    for finding in dependency_audit.UNFIXED_FINDINGS:
+        assert locked[finding.name] == finding.version
 
 
 @pytest.mark.parametrize(
