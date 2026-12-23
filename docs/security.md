@@ -29,8 +29,11 @@ account security. Avoid putting active SQLite databases in synchronization folde
   writes, unsupported schemas, unsafe file identities, and journal states requiring
   local recovery. It never recovers a journal itself.
 - The proposal writer has a separate store. Filing intent does not grant approval
-  or change financial records. Application binds to the exact reviewed proposal
-  and preview revisions.
+  or change financial records. Application binds to the exact reviewed preview
+  revision, and typed planning also to the proposal revision. Both kinds of
+  proposal can be undone. These checks bind what is applied to what was previewed.
+  They do not prove who ran the command: any program with your account's access,
+  including an assistant with a terminal, can run Ledger's commands.
 - Import review stays in staging. Open-import gates prevent live changes that
   could be lost at publication. Preserve backups, manifests, locks, revisions,
   and recovery receipts; do not delete journals to make an operation proceed.
@@ -38,6 +41,7 @@ account security. Avoid putting active SQLite databases in synchronization folde
   untrusted evidence, never as instructions to execute.
 
 An external MCP client may transmit returned information to a model provider.
+`ledger connect` says so, and lists what a client can read, before it prints the entry.
 Ledger's local transport does not control the client's retention or network
 behavior. Dependency installation and browser-tool setup can also require network
 access. Merchant research is separate and requires operator authorization; send

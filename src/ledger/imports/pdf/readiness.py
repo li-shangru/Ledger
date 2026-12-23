@@ -180,6 +180,7 @@ _LIVE_MUTATION_LABELS = {
     "ui_review_apply": "apply live review decisions",
     "pdf_stage": "stage another PDF import",
     "proposal_apply": "apply a deferred proposal",
+    "proposal_undo": "undo an applied proposal",
 }
 
 

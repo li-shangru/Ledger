@@ -11,16 +11,44 @@ from typing import Annotated, Any, NoReturn
 import typer
 
 from ledger.imports.pdf.readiness import LiveMutationDuringOpenImportRefused
-from ledger.proposals import Proposal, ProposalService
+from ledger.proposals import (
+    Proposal,
+    ProposalService,
+    StalePreviewError,
+    UndoConflictError,
+)
 from ledger.runtime import resolve_runtime_path
 from ledger.storage.snapshots import DatabaseTargetLockError
 
-proposals_app = typer.Typer(help="Inspect, apply, or reject isolated deferred proposals.")
+proposals_app = typer.Typer(help="Inspect, apply, undo, or reject isolated deferred proposals.")
 
 
-def _fail(code: str) -> NoReturn:
+def _fail(code: str, hint: str | None = None) -> NoReturn:
     typer.echo(f"proposal_command_failed:{code}")
+    if hint is not None:
+        typer.echo(hint, err=True)
     raise typer.Exit(1)
+
+
+_PREVIEW_HINT = (
+    "Run `ledger proposals preview <id> --db <ledger>`, check what would change, then "
+    "apply with the --preview-revision it prints."
+)
+
+
+def _is_merchant_rule(proposals_db: Path, proposal_id: str) -> bool:
+    """Tell the two proposal kinds apart by where the identifier is stored."""
+    try:
+        ProposalService(proposals_db).show_proposal(proposal_id)
+    except KeyError:
+        return False
+    except ValueError:
+        _fail("invalid_argument")
+    except FileNotFoundError, OSError:
+        _fail("store_unavailable")
+    except Exception:
+        _fail("internal_error")
+    return True
 
 
 def _proposal_payload(proposal: Proposal) -> dict[str, Any]:
@@ -53,7 +81,7 @@ def list_proposals(
     ] = None,
     status: Annotated[
         str,
-        typer.Option("--status", help="pending, applied, rejected, or all"),
+        typer.Option("--status", help="pending, applied, rejected, undone, or all"),
     ] = "pending",
     kind: Annotated[str, typer.Option("--kind", help="all, merchant_rule, or planning")] = "all",
 ) -> None:
@@ -65,7 +93,7 @@ def list_proposals(
         service = ProposalService(proposals_db)
         rows = (
             [_proposal_payload(proposal) for proposal in service.list_proposals(status=status)]
-            if kind != "planning" and status != "undone"
+            if kind != "planning"
             else []
         )
         if kind != "merchant_rule":
@@ -182,10 +210,11 @@ def apply_proposal(
         typer.Option("--proposal-revision", help="Exact reviewed planning proposal revision"),
     ] = None,
     preview_revision: Annotated[
-        str | None, typer.Option("--preview-revision", help="Exact reviewed local preview revision")
+        str | None,
+        typer.Option("--preview-revision", help="Revision printed by proposals preview"),
     ] = None,
 ) -> None:
-    """Apply one pending proposal through the guarded ledger write boundary."""
+    """Apply one reviewed proposal. Run proposals preview first; proposals undo reverses it."""
     proposals_db = resolve_runtime_path(proposals_db, "proposals.db")
     if not db_path.is_file():
         _fail("ledger_unavailable")
@@ -213,14 +242,38 @@ def apply_proposal(
             }
         )
         return
-    try:
-        result = ProposalService(proposals_db).apply_proposal(
+    if not preview_revision:
+        _fail("reviewed_revisions_required", _PREVIEW_HINT)
+    result = _merchant_rule_call(
+        lambda: ProposalService(proposals_db).apply_proposal(
             proposal_id,
             ledger_db=db_path,
+            expected_preview_revision=preview_revision,
             backup_dir=backup_dir,
         )
+    )
+    if not result.ok:
+        _fail(result.status)
+    _print_json(
+        {
+            "proposal_id": proposal_id,
+            "status": result.details.get("applied_state", "applied"),
+            "recovered_from_audit": bool(result.details.get("recovered_from_audit")),
+            "counts": result.counts,
+        }
+    )
+
+
+def _merchant_rule_call(operation: Callable[[], Any]) -> Any:
+    """Name why a merchant-rule write was refused without printing private exception data."""
+    try:
+        return operation()
     except KeyError:
         _fail("not_found")
+    except StalePreviewError:
+        _fail("review_refresh_required", _PREVIEW_HINT)
+    except UndoConflictError:
+        _fail("changed_since_apply")
     except LiveMutationDuringOpenImportRefused:
         # A ValueError subclass, but the arguments are fine — the LIVE STATE
         # refuses: an import run can still promote. "invalid_argument" sent the
@@ -236,16 +289,6 @@ def apply_proposal(
         _fail("operation_unavailable")
     except Exception:
         _fail("internal_error")
-    if not result.ok:
-        _fail(result.status)
-    _print_json(
-        {
-            "proposal_id": proposal_id,
-            "status": "applied",
-            "recovered_from_audit": bool(result.details.get("recovered_from_audit")),
-            "counts": result.counts,
-        }
-    )
 
 
 def _planning_call(operation: Callable[[], Any]) -> Any:
@@ -315,10 +358,16 @@ def preview_proposal(
         Path | None, typer.Option("--proposals-db", help="Isolated proposal-store path")
     ] = None,
 ) -> None:
-    """Show exact planning target, before/after, impact, and reviewed revisions."""
+    """Show exactly what a proposal would change, and the revision that applying it needs."""
     proposals_db = resolve_runtime_path(proposals_db, "proposals.db")
     if not db_path.is_file():
         _fail("ledger_unavailable")
+    if _is_merchant_rule(proposals_db, proposal_id):
+        rule_preview = _merchant_rule_call(
+            lambda: ProposalService(proposals_db).preview_proposal(proposal_id, ledger_db=db_path)
+        )
+        _print_json(rule_preview.to_dict())
+        return
     preview = _planning_call(
         lambda: ProposalService(proposals_db).preview_planning_proposal(
             proposal_id,
@@ -333,20 +382,43 @@ def undo_proposal(
     proposal_id: str,
     db_path: Annotated[Path, typer.Option("--db", help="SQLite ledger database path")],
     after_revision: Annotated[
-        str,
+        str | None,
         typer.Option(
             "--after-revision",
-            help="Receipt after revision reviewed in the applied proposal preview",
+            help="Planning proposals: receipt after revision from the applied proposal preview",
         ),
-    ],
+    ] = None,
     proposals_db: Annotated[
         Path | None, typer.Option("--proposals-db", help="Isolated proposal-store path")
     ] = None,
+    backup_dir: Annotated[
+        Path | None,
+        typer.Option("--backup-dir", help="Merchant rules: pre-undo ledger backup directory"),
+    ] = None,
 ) -> None:
-    """Undo only the applied planning record when it has not since changed."""
+    """Undo one applied proposal, keeping anything edited since."""
     proposals_db = resolve_runtime_path(proposals_db, "proposals.db")
     if not db_path.is_file():
         _fail("ledger_unavailable")
+    if _is_merchant_rule(proposals_db, proposal_id):
+        result = _merchant_rule_call(
+            lambda: ProposalService(proposals_db).undo_proposal(
+                proposal_id, ledger_db=db_path, backup_dir=backup_dir
+            )
+        )
+        if not result.ok:
+            _fail(result.status)
+        _print_json(
+            {
+                "proposal_id": proposal_id,
+                "status": "undone",
+                "recovered_from_audit": bool(result.details.get("recovered_from_audit")),
+                "counts": result.counts,
+            }
+        )
+        return
+    if not after_revision:
+        _fail("reviewed_revision_required")
     result = _planning_call(
         lambda: ProposalService(proposals_db).undo_planning_proposal(
             proposal_id,

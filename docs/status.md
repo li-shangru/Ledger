@@ -6,6 +6,18 @@ covers supported workflows and setup.
 The standard documentation entry points around the [existing documentation
 index](README.md) were added on 25 Nov 2026.
 
+## Unreleased
+
+For the next release notes, naming the affected versions:
+
+- Version 1.11.3 and earlier applied a merchant-rule proposal from its ID alone,
+  without the exact review the documentation described, and offered no undo.
+  Application now needs the revision from `ledger proposals preview`, and
+  `ledger proposals undo` reverses it. Scripts that call `ledger proposals apply`
+  without `--preview-revision` now stop with `reviewed_revisions_required`.
+- `ledger connect` says what a connected AI client can read before it prints the
+  client's entry. Version 1.11.3 and earlier said so only in the documentation.
+
 Use [Development and verification](agent/development.md#testing) to check source
 changes and [Local delivery](agent/delivery.md) to verify an authorized client
 installation.

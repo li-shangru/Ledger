@@ -1157,6 +1157,7 @@ def test_proposals_apply_names_the_refusal_condition(tmp_path, monkeypatch, caps
             db_path=db_path,
             proposals_db=tmp_path / "proposals.db",
             backup_dir=None,
+            preview_revision="a" * 64,
         )
     out = capsys.readouterr().out
     assert f"proposal_command_failed:{expected_code}" in out

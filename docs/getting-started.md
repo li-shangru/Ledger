@@ -143,7 +143,14 @@ or multi-user authorization layer; keep it local.
 
 ## Connect an MCP client
 
-Configure the read server with absolute executable and database paths:
+A connected AI client can read your whole ledger and may send what it reads to its
+AI provider. Print what that covers, followed by the entry for your client:
+
+```bash
+ledger connect --db "$LEDGER_HOME/ledger.db"
+```
+
+The entry names the read server with absolute executable and database paths:
 
 ```json
 {
@@ -154,9 +161,9 @@ Configure the read server with absolute executable and database paths:
 
 Read tools cannot import, repair, or apply changes. An optional separate
 `ledger-mcp-write` process uses `--proposals-db` and stores proposed intent only.
-See [MCP](agent/mcp.md) for connection and evidence contracts. An external AI client
-may send tool results to its provider; select the client and privacy settings
-deliberately. A local server does not make the downstream client local.
+See [MCP](agent/mcp.md) for connection and evidence contracts. Select the client and
+its privacy settings deliberately. A local server does not make the downstream
+client local.
 
 Back up the private runtime, including the database, statement archives, and
 recovery manifests. See [Security](security.md) and

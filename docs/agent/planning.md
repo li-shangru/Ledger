@@ -103,8 +103,7 @@ the proposal-store tail without applying twice. Targeted audited undo checks for
 intervening changes and affects only that record, so later imports and unrelated
 planning edits survive. **Update future schedule** files the same kind of proposal
 from a reconciliation finding. Apply or undo is refused while an import can still
-publish; finalize or cancel that run first. Existing merchant-rule proposals retain
-their original application behavior.
+publish; finalize or cancel that run first.
 
 Inspect and decide a typed planning proposal locally. Replace the generic
 `/absolute/private-ledger` paths below with the selected external runtime; these
@@ -131,6 +130,33 @@ If preview reports `recovery_required`, recover the reserved application using
 its `application_preview_revision` before rejecting or replacing it. The dashboard
 offers the same recovery action. Retrying an already undone receipt reports that
 it remains undone and does not reapply the change.
+
+## Merchant-rule proposals
+
+A merchant-rule proposal teaches one pattern and category. It changes the runtime
+rules and rewrites the transactions they match, so it follows the same order:
+preview, apply that preview, undo if it was wrong.
+
+```bash
+.venv/bin/python -m ledger.cli proposals preview <id> --db /absolute/private-ledger/ledger.db --proposals-db /absolute/private-ledger/proposals.db
+.venv/bin/python -m ledger.cli proposals apply <id> --db /absolute/private-ledger/ledger.db \
+  --proposals-db /absolute/private-ledger/proposals.db --preview-revision <reviewed-preview-revision>
+.venv/bin/python -m ledger.cli proposals undo <id> --db /absolute/private-ledger/ledger.db --proposals-db /absolute/private-ledger/proposals.db
+```
+
+The preview shows the rule before and after, and how many transactions move between
+which categories. Its revision covers the proposal, the resulting rules, and every
+changed transaction. Application refuses with `reviewed_revisions_required` when the
+revision is absent and `review_refresh_required` when anything would now change
+differently. The live change and its undo receipt commit together.
+
+Undo takes its own backup, puts the rule back, and restores each transaction the
+application changed. A transaction edited since keeps that edit and is counted in
+`transactions_kept`. A merchant rule edited since refuses the undo with
+`changed_since_apply`, so undo later proposals for the same merchant first.
+Transactions imported after the application keep the category the rule gave them.
+Applications made by version 1.11.3 or earlier have no receipt: undo reports
+`undo_unavailable`, and their pre-apply backup remains the way back.
 
 ## Interrupted application and recovery
 
@@ -168,9 +194,9 @@ Start with [planning](../../src/ledger/planning/),
 [financial explanations](../../src/ledger/reporting/explanations.py). Use the planning,
 reconciliation, proposal, and UI regression suites under [tests](../../tests/).
 
-The older merchant-rule proposal path in
+The merchant-rule proposal path in
 [ProposalService](../../src/ledger/proposals/service.py) does not share typed
 planning's durable reservation protocol: application releases the proposal-store
 lock before its financial write and records the applied state afterward, so a
-concurrent rejection can intervene. Keep legacy apply/reject operations serialized;
+concurrent rejection can intervene. Keep its apply and reject operations serialized;
 do not claim typed planning's atomicity and recovery guarantees for that path.

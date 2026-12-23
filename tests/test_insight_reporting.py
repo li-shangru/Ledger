@@ -442,6 +442,7 @@ def _record_op(db_path: Path, operation: str) -> None:
         "statement_repair_promote",
         "data_cleanup",
         "proposal_apply",
+        "proposal_undo",
     ],
 )
 def test_snapshot_for_period_recomputes_after_mutating_op(tmp_path: Path, operation: str) -> None:
