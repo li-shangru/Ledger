@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -58,6 +60,69 @@ def test_public_audit_requires_exact_complete_clean_evidence(failure):
         rows.append({"name": "safe-child", "skip_reason": "synthetic failure"})
     with pytest.raises(DependencyAuditError):
         validate_audit_payload(payload, expected_skips=frozenset(), expected_versions=versions)
+
+
+def _pillow_finding(version="13.0.0", **changes):
+    finding = {"id": "CVE-2026-137940", "fix_versions": [], "aliases": [], **changes}
+    return {
+        "dependencies": [
+            {"name": "safe-child", "version": "1.0", "vulns": []},
+            {"name": "Pillow", "version": version, "vulns": [finding]},
+        ]
+    }
+
+
+def test_only_the_reviewed_finding_passes_and_only_until_a_fix_exists():
+    validate_audit_payload(_pillow_finding(), expected_skips=frozenset())
+
+    another = _pillow_finding()
+    another["dependencies"][1]["vulns"].append({"id": "CVE-0000-0001", "fix_versions": []})
+    elsewhere = _pillow_finding()
+    elsewhere["dependencies"][1]["name"] = "other"
+    without_fix_evidence = _pillow_finding()
+    del without_fix_evidence["dependencies"][1]["vulns"][0]["fix_versions"]
+    for payload in (
+        _pillow_finding(fix_versions=["13.0.1"]),
+        _pillow_finding(id="CVE-0000-0001"),
+        _pillow_finding(version="13.0.1"),
+        another,
+        elsewhere,
+        without_fix_evidence,
+    ):
+        with pytest.raises(DependencyAuditError):
+            validate_audit_payload(payload, expected_skips=frozenset())
+
+
+def test_every_reviewed_finding_names_a_version_this_lock_still_uses():
+    """Catch an exception that outlives the version it was reviewed for."""
+    locked = _read_lock_pins(LOCK_PATH)
+    for name, version, _advisory in dependency_audit.UNFIXED_FINDINGS:
+        assert locked[name] == version
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "accepted"),
+    [
+        (0, json.dumps(_clean_payload({"safe-child": "1.0"})), True),
+        (1, json.dumps(_pillow_finding()), True),
+        (1, json.dumps(_clean_payload({"safe-child": "1.0"})), False),
+        (1, "", False),
+        (2, json.dumps(_pillow_finding()), False),
+    ],
+)
+def test_a_failed_collection_never_reads_as_a_reviewed_finding(
+    monkeypatch, returncode, stdout, accepted
+):
+    monkeypatch.setattr(
+        dependency_audit.subprocess,
+        "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=returncode, stdout=stdout),
+    )
+    if accepted:
+        assert dependency_audit._run_pip_audit([]) == json.loads(stdout)
+    else:
+        with pytest.raises(DependencyAuditError):
+            dependency_audit._run_pip_audit([])
 
 
 @pytest.mark.parametrize("target", [LOCK_PATH, dependency_audit.UPSTREAM_REQUIREMENTS])

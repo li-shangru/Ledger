@@ -28,6 +28,16 @@ UPSTREAM_REQUIREMENTS = (
 )
 
 
+# Findings that cannot be fixed yet: package, locked version, and advisory. Each one
+# holds only while the advisory lists no fixed version, so the audit fails again as
+# soon as an update exists.
+#
+# CVE-2026-137940, reviewed 2026-12-23: a crafted image can crash a process that runs
+# an ImageMath division on it. Ledger never imports Pillow. The dashboard's Streamlit
+# 1.66.1 does, and never uses ImageMath.
+UNFIXED_FINDINGS = frozenset({("pillow", "13.0.0", "CVE-2026-137940")})
+
+
 class DependencyAuditError(RuntimeError):
     """The vulnerability evidence was incomplete or reported a vulnerability."""
 
@@ -44,6 +54,16 @@ def _dependency_rows(payload: object) -> list[Mapping[str, object]]:
             raise DependencyAuditError("audit dependency row is not an object")
         rows.append(dependency)
     return rows
+
+
+def _is_reviewed_unfixed(name: str, version: str, vulnerability: object) -> bool:
+    """Accept one exact reviewed finding, and only while nobody has published a fix."""
+
+    return (
+        isinstance(vulnerability, dict)
+        and vulnerability.get("fix_versions") == []
+        and (name, version, vulnerability.get("id")) in UNFIXED_FINDINGS
+    )
 
 
 def validate_audit_payload(
@@ -75,7 +95,7 @@ def validate_audit_payload(
         if not isinstance(raw_version, str) or not isinstance(vulnerabilities, list):
             raise DependencyAuditError(f"audit dependency evidence is incomplete: {name}")
         versions[name] = raw_version
-        if vulnerabilities:
+        if not all(_is_reviewed_unfixed(name, raw_version, item) for item in vulnerabilities):
             vulnerable.add(name)
 
     if skipped != expected_skips:
@@ -102,12 +122,17 @@ def _run_pip_audit(arguments: Sequence[str]) -> object:
         text=True,
         timeout=180,
     )
-    if completed.returncode != 0:
-        raise DependencyAuditError("pip-audit reported a vulnerability or collection failure")
+    # pip-audit exits 1 both for findings and for a failed collection. Only findings
+    # come with a report, which validate_audit_payload then judges one by one.
+    if completed.returncode not in {0, 1}:
+        raise DependencyAuditError("pip-audit did not complete")
     try:
-        return json.loads(completed.stdout)
+        payload = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:
-        raise DependencyAuditError("pip-audit returned invalid JSON") from exc
+        raise DependencyAuditError("pip-audit returned no usable report") from exc
+    if completed.returncode == 1 and not any(row.get("vulns") for row in _dependency_rows(payload)):
+        raise DependencyAuditError("pip-audit failed without reporting a finding")
+    return payload
 
 
 def main() -> int:
@@ -145,10 +170,15 @@ def main() -> int:
         return 1
 
     print(
-        "dependency-audit: exact public core lock and upstream derivative parents clean; "
+        "dependency-audit: exact public core lock and upstream derivative parents clean, "
+        f"apart from reviewed findings without a fix ({_unfixed_names()}); "
         "private installed package identities were not submitted."
     )
     return 0
+
+
+def _unfixed_names() -> str:
+    return ", ".join(sorted(advisory for _name, _version, advisory in UNFIXED_FINDINGS)) or "none"
 
 
 def public_audit_versions() -> dict[str, str]:

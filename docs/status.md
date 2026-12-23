@@ -22,6 +22,9 @@ For the next release notes, naming the affected versions:
   error. `ledger proposals list` can return the new merchant-rule status `undone`.
 - `ledger connect` says what a connected AI client can read before it prints the
   client's entry. Version 1.11.3 and earlier said so only in the documentation.
+- The dependency audit accepts one reviewed finding, CVE-2026-137940 in Pillow 13.0.0,
+  because no fixed Pillow exists yet and Ledger does not use the affected feature. The
+  audit fails again once a fix is published; update Pillow and remove the exception then.
 
 Use [Development and verification](agent/development.md#testing) to check source
 changes and [Local delivery](agent/delivery.md) to verify an authorized client
