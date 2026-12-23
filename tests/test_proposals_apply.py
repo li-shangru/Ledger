@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
 
@@ -616,6 +618,97 @@ def test_undo_refuses_while_a_later_proposal_builds_on_the_same_transactions(
     assert service.undo_proposal(second, ledger_db=ledger_db).ok
     assert service.undo_proposal(first, ledger_db=ledger_db).ok
     assert dict(_transaction(ledger_db)) == original
+
+
+def test_undo_refuses_while_the_same_rule_was_applied_again_later(tmp_path: Path) -> None:
+    """Catch a duplicate proposal left applied, and stuck, after its rule was removed."""
+    ledger_db, _proposals_db, service, first = _setup(tmp_path)
+    original = _merchant_rules(ledger_db)
+    assert _apply(service, first, ledger_db).ok
+    _insert_txn(ledger_db, "txn-imported-later")
+    second = service.file_merchant_rule(
+        merchant_norm="demo fern", pattern="MEALCO", category="Dining", evidence_id="e" * 40
+    ).proposal_id
+    assert _apply(service, second, ledger_db).ok
+
+    with pytest.raises(UndoConflictError):
+        service.undo_proposal(first, ledger_db=ledger_db)
+
+    assert service.undo_proposal(second, ledger_db=ledger_db).ok
+    assert service.undo_proposal(first, ledger_db=ledger_db).ok
+    assert _merchant_rules(ledger_db) == original
+
+
+_KILLED_WRITER = """
+import json, os, sys
+from pathlib import Path
+import ledger.proposals.service as implementation
+
+request = json.load(sys.stdin)
+name = request["killed_in"]
+original = getattr(implementation, name)
+
+def killed(connection, *args):
+    connection.execute("PRAGMA cache_size=1")
+    connection.execute("PRAGMA cache_spill=ON")
+    original(connection, *args)
+    connection.execute("create table synthetic_spill as select zeroblob(400000) as filler")
+    os._exit(73)
+
+setattr(implementation, name, killed)
+service = implementation.ProposalService(Path(request["store"]))
+getattr(service, request["method"])(
+    request["proposal_id"], ledger_db=Path(request["db"]), **request["arguments"]
+)
+raise RuntimeError("The crash boundary was not reached")
+"""
+
+
+@pytest.mark.parametrize("operation", ["apply", "undo"])
+def test_retry_recovers_a_killed_merchant_rule_write(tmp_path: Path, operation: str) -> None:
+    ledger_db, proposals_db, service, proposal_id = _setup(tmp_path)
+    original = dict(_transaction(ledger_db))
+    preview = service.preview_proposal(proposal_id, ledger_db=ledger_db)
+    arguments = {}
+    if operation == "apply":
+        arguments = {"expected_preview_revision": preview.preview_revision}
+    else:
+        assert _apply(service, proposal_id, ledger_db).ok
+    process = subprocess.run(
+        [sys.executable, "-c", _KILLED_WRITER],
+        input=json.dumps(
+            {
+                "db": str(ledger_db),
+                "store": str(proposals_db),
+                "proposal_id": proposal_id,
+                "method": f"{operation}_proposal",
+                "arguments": arguments,
+                "killed_in": "_apply_rules_in_connection"
+                if operation == "apply"
+                else "_undo_rules_in_connection",
+            }
+        ),
+        text=True,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert process.returncode == 73, process.stderr
+    assert Path(f"{ledger_db}-journal").stat().st_size > 512
+
+    result = getattr(service, f"{operation}_proposal")(
+        proposal_id, ledger_db=ledger_db, **arguments
+    )
+
+    assert result.ok, result.errors
+    assert not Path(f"{ledger_db}-journal").exists()
+    assert service.show_proposal(proposal_id).status == (
+        "applied" if operation == "apply" else "undone"
+    )
+    if operation == "apply":
+        assert _transaction(ledger_db)["category"] == "Dining"
+    else:
+        assert dict(_transaction(ledger_db)) == original
 
 
 def test_undo_refuses_to_bring_back_a_category_that_is_gone(tmp_path: Path) -> None:

@@ -153,9 +153,9 @@ now decides it. The live change and its undo receipt commit together.
 
 Undo takes its own backup, puts the rule back, and restores each transaction the
 application changed. A transaction edited since keeps that edit and is counted in
-`transactions_kept`. Undo refuses with `changed_since_apply` when it would lose later
+`transactions_kept`, as is one no longer in the ledger under the same ID. Undo refuses with `changed_since_apply` when it would lose later
 work: the merchant rule was edited, a category it needs is gone, or a later proposal
-changed the same transactions. Undo that later proposal first. Transactions imported
+covers the same merchant or transactions. Undo that later proposal first. Transactions imported
 after the application keep the category the rule gave them. An undone proposal cannot
 be applied again; file a new one.
 

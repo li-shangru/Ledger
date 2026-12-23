@@ -47,7 +47,7 @@ Ledger keeps those distinctions visible:
   statement coverage accompany answers through the read-only MCP interface.
 - **Keep plans separate from facts.** Compare schedules and budgets with imported
   activity. A proposed change applies only from its reviewed local preview, and
-  one command undoes it.
+  one command undoes it until later changes build on it.
 - **Keep your working ledger local.** SQLite holds the records; statements,
   backups, and import history stay in a private directory outside the source tree.
 

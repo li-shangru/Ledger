@@ -244,14 +244,15 @@ def _ledger_audits(
         )
 
 
-def _later_application_shares_rows(
-    connection: sqlite3.Connection, proposal_id: str, txn_ids: set[str]
+def _later_application_overlaps(
+    connection: sqlite3.Connection, proposal_id: str, merchant_norm: str, txn_ids: set[str]
 ) -> bool:
-    """Whether a later proposal, still applied, changed any of the same transactions.
+    """Whether a later proposal, still applied, covers the same merchant or transactions.
 
-    Its receipt holds the values this application wrote. Undoing this one first would
-    let the later undo bring those values back after their rule is gone.
+    Its receipt starts from what this application wrote. Undoing this one first would
+    remove the rule it relies on, or let its own undo bring this one's values back.
     """
+    merchant_key = merchant_norm.strip().upper()
     undone = {
         row[0]
         for row in connection.execute(
@@ -264,7 +265,9 @@ def _later_application_shares_rows(
     }
     later = connection.execute(
         """
-        select json_extract(details, '$.proposal_id'), json_extract(details, '$.undo.rows')
+        select json_extract(details, '$.proposal_id'),
+               json_extract(details, '$.undo.rule_after.merchant_norm'),
+               json_extract(details, '$.undo.rows')
         from db_operation_audit
         where operation = 'proposal_apply'
           and status = 'success'
@@ -278,8 +281,12 @@ def _later_application_shares_rows(
         (stable_id("proposal_apply", proposal_id),),
     )
     return any(
-        later_id not in undone and any(row[0] in txn_ids for row in json.loads(rows or "[]"))
-        for later_id, rows in later
+        later_id not in undone
+        and (
+            str(merchant or "").strip().upper() == merchant_key
+            or any(row[0] in txn_ids for row in json.loads(rows or "[]"))
+        )
+        for later_id, merchant, rows in later
     )
 
 
@@ -741,8 +748,10 @@ class ProposalService(PlanningProposalMixin):
             else:
                 try:
                     self._validated_undo_config(proposal, ledger_db, receipt)
-                except ValueError as exc:
+                except UndoConflictError as exc:
                     errors.append(str(exc))
+                except ValueError:
+                    errors.append("The stored rules are not valid")
         changes = [(row[0], tuple(row[1]), tuple(row[2])) for row in receipt.get("rows", [])]
         return MerchantRulePreview(
             proposal_id=proposal.proposal_id,
@@ -856,7 +865,7 @@ class ProposalService(PlanningProposalMixin):
 
         Later work survives: a transaction edited since keeps its edit and other rules
         are untouched. A rule edited since, or a later proposal over the same
-        transactions, refuses the undo instead of losing that work.
+        merchant or transactions, refuses the undo instead of losing that work.
         """
         started_at = naive_utc_now()
         proposal = self.show_proposal(proposal_id)
@@ -1072,13 +1081,16 @@ class ProposalService(PlanningProposalMixin):
         )
         names = {category.name for category in categories.categories}
         returning = {str(before[1] or "") for _txn_id, before, _after in receipt["rows"]}
-        if (returning & set(receipt["categories"])) - names:
+        if (returning & set(receipt.get("categories", ()))) - names:
             raise UndoConflictError("A category these transactions had was renamed or removed")
         with closing(_read_connection(ledger_db)) as connection:
-            if _later_application_shares_rows(
-                connection, proposal.proposal_id, {str(row[0]) for row in receipt["rows"]}
+            if _later_application_overlaps(
+                connection,
+                proposal.proposal_id,
+                proposal.merchant_norm,
+                {str(row[0]) for row in receipt["rows"]},
             ):
-                raise UndoConflictError("A later proposal changed the same transactions")
+                raise UndoConflictError("A later proposal builds on this one; undo that one first")
         if _validate_configs_in_memory(merchants, categories):
             raise UndoConflictError("The category this rule used before no longer accepts it")
         return merchants, categories
