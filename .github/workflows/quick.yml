@@ -17,6 +17,8 @@ jobs:
         with:
           version: "0.13.5"
       - run: |
+          git rm -q .github/workflows/quick.yml
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm ci
           uv venv --python 3.14 /tmp/v
           grep -iE '^(ruff|mypy|pytest|pytest-cov|pydantic|typer|rich|pyarrow|sqlalchemy|pandas|rapidfuzz|mcp|jsonschema|streamlit)==' requirements.lock > /tmp/r.txt
           uv pip install --python /tmp/v/bin/python -r /tmp/r.txt
