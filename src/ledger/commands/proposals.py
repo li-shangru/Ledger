@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -36,18 +37,23 @@ _PREVIEW_HINT = (
 )
 
 
-def _is_merchant_rule(proposals_db: Path, proposal_id: str) -> bool:
-    """Tell the two proposal kinds apart by where the identifier is stored."""
+_RECOVER_HINT = (
+    "If a proposal command was interrupted, run `ledger proposals recover --db <ledger>`, "
+    "then try again."
+)
+
+
+def _is_merchant_rule(proposals_db: Path, proposal_id: str) -> bool | None:
+    """Tell the two proposal kinds apart by where the identifier is stored.
+
+    ``None`` means the store cannot be read, which an interrupted command can cause.
+    """
     try:
         ProposalService(proposals_db).show_proposal(proposal_id)
-    except KeyError:
+    except KeyError, ValueError:
         return False
-    except ValueError:
-        _fail("invalid_argument")
-    except FileNotFoundError, OSError:
-        _fail("store_unavailable")
     except Exception:
-        _fail("internal_error")
+        return None
     return True
 
 
@@ -285,8 +291,8 @@ def _merchant_rule_call(operation: Callable[[], Any]) -> Any:
         _fail("database_busy")
     except ValueError:
         _fail("invalid_argument")
-    except FileNotFoundError, OSError:
-        _fail("operation_unavailable")
+    except FileNotFoundError, OSError, sqlite3.OperationalError:
+        _fail("operation_unavailable", _RECOVER_HINT)
     except Exception:
         _fail("internal_error")
 
@@ -400,7 +406,12 @@ def undo_proposal(
     proposals_db = resolve_runtime_path(proposals_db, "proposals.db")
     if not db_path.is_file():
         _fail("ledger_unavailable")
-    if _is_merchant_rule(proposals_db, proposal_id):
+    # Only a planning undo carries this revision. It goes straight to the call that
+    # recovers an interrupted store, because reading the kind first could not.
+    merchant_rule = after_revision is None and _is_merchant_rule(proposals_db, proposal_id)
+    if merchant_rule is None:
+        _fail("store_unavailable", _RECOVER_HINT)
+    if merchant_rule:
         result = _merchant_rule_call(
             lambda: ProposalService(proposals_db).undo_proposal(
                 proposal_id, ledger_db=db_path, backup_dir=backup_dir

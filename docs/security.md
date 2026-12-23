@@ -31,7 +31,7 @@ account security. Avoid putting active SQLite databases in synchronization folde
 - The proposal writer has a separate store. Filing intent does not grant approval
   or change financial records. Application binds to the exact reviewed preview
   revision, and typed planning also to the proposal revision. Both kinds of
-  proposal can be undone. These checks bind what is applied to what was previewed.
+  proposal can be undone until later changes build on them. These checks bind what is applied to what was previewed.
   They do not prove who ran the command: any program with your account's access,
   including an assistant with a terminal, can run Ledger's commands.
 - Import review stays in staging. Open-import gates prevent live changes that

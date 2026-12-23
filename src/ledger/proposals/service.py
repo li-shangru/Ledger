@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from ledger.config.repository import (
     SQLiteConfigRepository,
     _canonicalize_category_memberships,
@@ -40,6 +42,7 @@ from ledger.storage.snapshots import (
     DatabaseWriteCommittedError,
     audited_database_write_connection,
     database_write_outcome,
+    recover_database_journal,
     restore_database,
 )
 from ledger.utils.dates import naive_utc_now
@@ -73,7 +76,7 @@ class StalePreviewError(ValueError):
 
 
 class UndoConflictError(ValueError):
-    """The merchant rule was edited after the application being undone."""
+    """Later work depends on the application being undone, so undoing it would lose that work."""
 
 
 class ProposalRestoreError(RuntimeError):
@@ -239,6 +242,45 @@ def _ledger_audits(
             _proposal_audit(connection, "proposal_apply", proposal_id),
             _proposal_audit(connection, "proposal_undo", proposal_id),
         )
+
+
+def _later_application_shares_rows(
+    connection: sqlite3.Connection, proposal_id: str, txn_ids: set[str]
+) -> bool:
+    """Whether a later proposal, still applied, changed any of the same transactions.
+
+    Its receipt holds the values this application wrote. Undoing this one first would
+    let the later undo bring those values back after their rule is gone.
+    """
+    undone = {
+        row[0]
+        for row in connection.execute(
+            """
+            select json_extract(details, '$.proposal_id')
+            from db_operation_audit
+            where operation = 'proposal_undo' and status = 'success'
+            """
+        )
+    }
+    later = connection.execute(
+        """
+        select json_extract(details, '$.proposal_id'), json_extract(details, '$.undo.rows')
+        from db_operation_audit
+        where operation = 'proposal_apply'
+          and status = 'success'
+          and id > (
+              select max(id) from db_operation_audit
+              where operation = 'proposal_apply'
+                and status = 'success'
+                and json_extract(details, '$.idempotency_key') = ?
+          )
+        """,
+        (stable_id("proposal_apply", proposal_id),),
+    )
+    return any(
+        later_id not in undone and any(row[0] in txn_ids for row in json.loads(rows or "[]"))
+        for later_id, rows in later
+    )
 
 
 def _find_rule(merchants: MerchantRulesConfig, merchant_norm: str) -> dict[str, Any] | None:
@@ -692,7 +734,10 @@ class ProposalService(PlanningProposalMixin):
         errors: list[str] = []
         if undone is None:
             if not receipt:
-                errors.append("Applied before undo receipts were kept; use its backup instead.")
+                errors.append(
+                    "Applied by a version without undo. Restoring its pre-apply backup is the "
+                    "only way back."
+                )
             else:
                 try:
                     self._validated_undo_config(proposal, ledger_db, receipt)
@@ -749,6 +794,7 @@ class ProposalService(PlanningProposalMixin):
         ledger_db = _absolute(Path(ledger_db))
         idempotency_key = stable_id("proposal_apply", proposal.proposal_id)
         with live_mutation_boundary(ledger_db, operation="proposal_apply"):
+            recover_database_journal(ledger_db, label="Proposal application recovery")
             applied, undone = _ledger_audits(ledger_db, proposal.proposal_id)
             if applied is not None:
                 result = RunResult(
@@ -808,15 +854,16 @@ class ProposalService(PlanningProposalMixin):
     ) -> RunResult:
         """Put back the rule and transactions one applied proposal changed.
 
-        Later work survives: a transaction edited since keeps its edit, other rules
-        are untouched, and a rule edited since refuses the undo instead of losing
-        that edit.
+        Later work survives: a transaction edited since keeps its edit and other rules
+        are untouched. A rule edited since, or a later proposal over the same
+        transactions, refuses the undo instead of losing that work.
         """
         started_at = naive_utc_now()
         proposal = self.show_proposal(proposal_id)
         ledger_db = _absolute(Path(ledger_db))
         idempotency_key = stable_id("proposal_undo", proposal.proposal_id)
         with live_mutation_boundary(ledger_db, operation="proposal_undo"):
+            recover_database_journal(ledger_db, label="Proposal undo recovery")
             applied, undone = _ledger_audits(ledger_db, proposal.proposal_id)
             if undone is not None:
                 result = RunResult(
@@ -1002,7 +1049,11 @@ class ProposalService(PlanningProposalMixin):
                 changes=changes,
                 revision=_preview_revision(proposal, updated, categories, changes),
             )
-        except (OSError, sqlite3.Error, ValueError) as exc:
+        except ValidationError:
+            return "Proposal values are no longer valid", None
+        except OSError, sqlite3.Error:
+            return "The ledger's rules could not be read", None
+        except ValueError as exc:
             return str(exc), None
 
     def _validated_undo_config(
@@ -1019,6 +1070,15 @@ class ProposalService(PlanningProposalMixin):
             receipt,
             proposal.merchant_norm,
         )
+        names = {category.name for category in categories.categories}
+        returning = {str(before[1] or "") for _txn_id, before, _after in receipt["rows"]}
+        if (returning & set(receipt["categories"])) - names:
+            raise UndoConflictError("A category these transactions had was renamed or removed")
+        with closing(_read_connection(ledger_db)) as connection:
+            if _later_application_shares_rows(
+                connection, proposal.proposal_id, {str(row[0]) for row in receipt["rows"]}
+            ):
+                raise UndoConflictError("A later proposal changed the same transactions")
         if _validate_configs_in_memory(merchants, categories):
             raise UndoConflictError("The category this rule used before no longer accepts it")
         return merchants, categories
@@ -1092,6 +1152,7 @@ class ProposalService(PlanningProposalMixin):
                             "rule_before": change.rule_before,
                             "rule_after": change.rule_after,
                             "seed_membership": change.seed_membership,
+                            "categories": [item.name for item in change.categories.categories],
                             "rows": changes,
                         },
                     },

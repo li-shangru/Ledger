@@ -147,7 +147,7 @@ See [client setup](docs/agent/mcp.md). After importing, try:
 - **Reads cannot apply changes.** The read server cannot write. The separate
   proposal writer files intent; filing never applies a financial change. An
   assistant that can run commands on your computer can also run Ledger's own
-  commands, so every applied proposal can be undone.
+  commands, so an applied proposal can be undone until later changes build on it.
 - **Imports retain recovery state.** Finalize archives statements and keeps
   manifests. Preserve backups and follow the recovery procedure after failures.
 

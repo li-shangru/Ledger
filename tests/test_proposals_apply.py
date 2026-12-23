@@ -593,6 +593,43 @@ def test_undo_refuses_to_lose_a_later_rule_edit(tmp_path: Path) -> None:
     assert service.show_proposal(proposal_id).status == "applied"
 
 
+def test_undo_refuses_while_a_later_proposal_builds_on_the_same_transactions(
+    tmp_path: Path,
+) -> None:
+    """Catch two undos in the wrong order bringing back the first proposal's values."""
+    ledger_db, _proposals_db, service, first = _setup(tmp_path)
+    original = dict(_transaction(ledger_db))
+    assert _apply(service, first, ledger_db).ok
+    # An earlier rule for another merchant takes over the same transaction.
+    second = service.file_merchant_rule(
+        merchant_norm="PLACEHOLDER", pattern="TESTVILLE", category="Other", evidence_id="e" * 40
+    ).proposal_id
+    assert _apply(service, second, ledger_db).ok
+    assert _transaction(ledger_db)["merchant"] == "PLACEHOLDER"
+    before = _selected_table_fingerprint(ledger_db, _MUTATED_TABLES)
+
+    assert not service.preview_proposal(first, ledger_db=ledger_db).can_undo
+    with pytest.raises(UndoConflictError):
+        service.undo_proposal(first, ledger_db=ledger_db)
+    assert _selected_table_fingerprint(ledger_db, _MUTATED_TABLES) == before
+
+    assert service.undo_proposal(second, ledger_db=ledger_db).ok
+    assert service.undo_proposal(first, ledger_db=ledger_db).ok
+    assert dict(_transaction(ledger_db)) == original
+
+
+def test_undo_refuses_to_bring_back_a_category_that_is_gone(tmp_path: Path) -> None:
+    ledger_db, _proposals_db, service, proposal_id = _setup(tmp_path)
+    with closing(sqlite3.connect(ledger_db)) as connection, connection:
+        connection.execute("update transactions set category = 'Other'")
+    assert _apply(service, proposal_id, ledger_db).ok
+    with closing(sqlite3.connect(ledger_db)) as connection, connection:
+        connection.execute("update category_config set name = 'Renamed' where name = 'Other'")
+    with pytest.raises(UndoConflictError):
+        service.undo_proposal(proposal_id, ledger_db=ledger_db)
+    assert _transaction(ledger_db)["category"] == "Dining"
+
+
 def test_interrupted_undo_finishes_without_repeating_the_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

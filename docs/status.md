@@ -15,6 +15,11 @@ For the next release notes, naming the affected versions:
   Application now needs the revision from `ledger proposals preview`, and
   `ledger proposals undo` reverses it. Scripts that call `ledger proposals apply`
   without `--preview-revision` now stop with `reviewed_revisions_required`.
+  Merchant-rule proposals already applied by those versions still have no undo; their
+  pre-apply backups are the way back.
+- `ledger proposals undo` without `--after-revision` is now a merchant-rule undo. For a
+  planning proposal it exits 1 with `reviewed_revision_required` instead of a usage
+  error. `ledger proposals list` can return the new merchant-rule status `undone`.
 - `ledger connect` says what a connected AI client can read before it prints the
   client's entry. Version 1.11.3 and earlier said so only in the documentation.
 

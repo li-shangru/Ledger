@@ -148,21 +148,26 @@ The preview shows the rule before and after, and how many transactions move betw
 which categories. Its revision covers the proposal, the resulting rules, and every
 changed transaction. Application refuses with `reviewed_revisions_required` when the
 revision is absent and `review_refresh_required` when anything would now change
-differently. The live change and its undo receipt commit together.
+differently. A group with the same category before and after only records that a rule
+now decides it. The live change and its undo receipt commit together.
 
 Undo takes its own backup, puts the rule back, and restores each transaction the
 application changed. A transaction edited since keeps that edit and is counted in
-`transactions_kept`. A merchant rule edited since refuses the undo with
-`changed_since_apply`, so undo later proposals for the same merchant first.
-Transactions imported after the application keep the category the rule gave them.
-Applications made by version 1.11.3 or earlier have no receipt: undo reports
-`undo_unavailable`, and their pre-apply backup remains the way back.
+`transactions_kept`. Undo refuses with `changed_since_apply` when it would lose later
+work: the merchant rule was edited, a category it needs is gone, or a later proposal
+changed the same transactions. Undo that later proposal first. Transactions imported
+after the application keep the category the rule gave them. An undone proposal cannot
+be applied again; file a new one.
+
+Applications made by version 1.11.3 or earlier have no receipt, so undo reports
+`undo_unavailable`. Restoring the pre-apply backup is the only way back, and it also
+drops everything recorded since.
 
 ## Interrupted application and recovery
 
 If a process stops while applying or undoing a proposal, retrying with the same
-reviewed revisions also recovers interrupted SQLite storage in both databases.
-If the list or preview cannot open, first use **Proposals → Recover after an
+reviewed revisions, or the same merchant-rule undo, also recovers interrupted SQLite
+storage. If the list or preview cannot open, first use **Proposals → Recover after an
 interruption → Recover interrupted storage**, or run:
 
 ```bash
