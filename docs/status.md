@@ -26,6 +26,8 @@ For the next release notes, naming the affected versions:
   because no fixed Pillow exists yet and Ledger does not use the affected feature. The
   audit fails again once the advisory lists a fix, and after 31 March 2027 in any case;
   update Pillow and remove the exception then.
+- The dashboard's browser tab shows Ledger's icon. Version 1.11.3 and earlier gave it
+  an image address that does not exist.
 
 Use [Development and verification](agent/development.md#testing) to check source
 changes and [Local delivery](agent/delivery.md) to verify an authorized client
