@@ -13,6 +13,7 @@ from ledger.commands.budget import budget_app
 from ledger.commands.build import register_build_commands
 from ledger.commands.common import resolve_db_path
 from ledger.commands.config import config_app, rules_app
+from ledger.commands.connect import connect
 from ledger.commands.csv_profiles import csv_profiles_app
 from ledger.commands.data import data_app
 from ledger.commands.db import db_app
@@ -57,6 +58,7 @@ import_app.add_typer(import_investment_app, name="investment")
 app.add_typer(import_app, name="import")
 
 register_build_commands(app)
+app.command()(connect)
 
 __all__ = ["app", "resolve_db_path"]
 

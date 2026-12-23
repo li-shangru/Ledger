@@ -9,6 +9,12 @@ and disclosures.
 ## Connect a local client
 
 Both servers use local stdio through the public stable MCP Python SDK 2.2.
+
+A connected client can read every fact these tools return and may send it to its
+model provider. `ledger connect --db <ledger>` states that to the operator on
+standard error, then prints this installation's read-server entry on standard
+output. It opens no connection and changes no client settings.
+
 The read server requires one explicit database at process launch:
 
 ```bash

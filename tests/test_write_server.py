@@ -405,23 +405,42 @@ def test_proposal_cli_apply_is_the_command_that_opens_and_mutates_the_ledger(
         evidence_id="b" * 40,
     )
 
-    applied = runner.invoke(
-        app,
-        [
-            "proposals",
-            "apply",
-            filed.proposal_id,
-            "--proposals-db",
-            str(proposals_db),
-            "--db",
-            str(ledger_db),
-            "--backup-dir",
-            str(tmp_path / "backups"),
-        ],
-    )
+    common = [filed.proposal_id, "--proposals-db", str(proposals_db), "--db", str(ledger_db)]
+    apply_args = ["proposals", "apply", *common, "--backup-dir", str(tmp_path / "backups")]
+
+    unreviewed = runner.invoke(app, apply_args)
+    assert unreviewed.exit_code == 1
+    assert unreviewed.stdout.strip() == "proposal_command_failed:reviewed_revisions_required"
+    assert "ledger proposals preview" in unreviewed.stderr
+    assert "UBER EATS" not in _merchant_rules(ledger_db)
+
+    previewed = runner.invoke(app, ["proposals", "preview", *common])
+    assert previewed.exit_code == 0, previewed.output
+    preview = json.loads(previewed.output)
+    assert preview["can_apply"] is True
+    assert "UBER EATS" not in _merchant_rules(ledger_db)
+
+    stale = runner.invoke(app, [*apply_args, "--preview-revision", "0" * 64])
+    assert stale.exit_code == 1
+    assert stale.stdout.strip() == "proposal_command_failed:review_refresh_required"
+    assert "UBER EATS" not in _merchant_rules(ledger_db)
+
+    applied = runner.invoke(app, [*apply_args, "--preview-revision", preview["preview_revision"]])
 
     assert applied.exit_code == 0, applied.output
     payload = json.loads(applied.output)
     assert payload["status"] == "applied"
     assert payload["proposal_id"] == filed.proposal_id
     assert _merchant_rules(ledger_db)["UBER EATS"][0] == "Dining"
+
+    undone = runner.invoke(
+        app, ["proposals", "undo", *common, "--backup-dir", str(tmp_path / "backups")]
+    )
+
+    assert undone.exit_code == 0, undone.output
+    assert json.loads(undone.output)["status"] == "undone"
+    assert "UBER EATS" not in _merchant_rules(ledger_db)
+    listed = runner.invoke(
+        app, ["proposals", "list", "--status", "undone", "--proposals-db", str(proposals_db)]
+    )
+    assert [row["proposal_id"] for row in json.loads(listed.output)] == [filed.proposal_id]

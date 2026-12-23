@@ -446,6 +446,7 @@ class ReportSnapshotService:
                             "data_cleanup",
                             "rules_apply",
                             "proposal_apply",
+                            "proposal_undo",
                         ]
                     )
                 )

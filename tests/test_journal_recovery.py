@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 from test_planning_proposals import _budget_intent, _setup
+from typer.testing import CliRunner
 
+from ledger.cli import app
 from ledger.mcp.service import LedgerMCPService
 from ledger.proposals import ProposalService
 from ledger.storage.read_only import ReadOnlyUnavailableError
@@ -129,6 +131,27 @@ def test_exact_retry_recovers_both_stores_after_process_death(
     assert service.show_planning_proposal(proposal_id).status == (
         "applied" if operation == "apply" else "undone"
     )
+
+
+def test_the_undo_command_recovers_an_interrupted_planning_undo(tmp_path: Path) -> None:
+    """Catch the command reading the store before the retry can recover it."""
+    db, service, proposal_id, arguments = _crashed_proposal(
+        tmp_path, spill=True, boundary="before_commit", operation="undo"
+    )
+    target = [proposal_id, "--db", str(db), "--proposals-db", str(service.proposals_db)]
+    runner = CliRunner()
+
+    unreadable = runner.invoke(app, ["proposals", "undo", *target])
+    assert unreadable.exit_code == 1
+    assert "store_unavailable" in unreadable.stdout
+    assert "ledger proposals recover" in unreadable.stderr
+
+    retried = runner.invoke(
+        app,
+        ["proposals", "undo", *target, "--after-revision", arguments["expected_after_revision"]],
+    )
+    assert retried.exit_code == 0, retried.output
+    _assert_recovered(db, service, budget_count=0)
 
 
 @pytest.mark.parametrize("spill", [False, True], ids=["inactive-journal", "hot-journal"])

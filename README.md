@@ -46,7 +46,8 @@ Ledger keeps those distinctions visible:
 - **Ask from exact evidence.** Decimal amounts, reporting periods, exclusions, and
   statement coverage accompany answers through the read-only MCP interface.
 - **Keep plans separate from facts.** Compare schedules and budgets with imported
-  activity. Proposed changes need local review and approval before application.
+  activity. A proposed change applies only from its reviewed local preview, and
+  one command undoes it until later changes build on it.
 - **Keep your working ledger local.** SQLite holds the records; statements,
   backups, and import history stay in a private directory outside the source tree.
 
@@ -121,14 +122,12 @@ For the dashboard, complete the optional verified UI setup before running
 `./scripts/run-app`. Its server binds to loopback; core installation alone is
 insufficient.
 
-Connect a client through local stdio, replacing both placeholders with exact
-absolute paths:
+Connecting an AI client lets it read your whole ledger, and it may send what it
+reads to its AI provider. Ledger tells you exactly what that covers, then prints
+the entry to add to your client's MCP settings:
 
-```json
-{
-  "command": "/absolute/path/to/Ledger/.venv/bin/ledger-mcp",
-  "args": ["--db", "/absolute/private-ledger/ledger.db"]
-}
+```sh
+ledger connect --db "$LEDGER_HOME/ledger.db"
 ```
 
 See [client setup](docs/agent/mcp.md). After importing, try:
@@ -146,7 +145,9 @@ See [client setup](docs/agent/mcp.md). After importing, try:
 - **Your client has its own privacy boundary.** A connected AI client may send tool
   results to its provider. Choose clients and their settings deliberately.
 - **Reads cannot apply changes.** The read server cannot write. The separate
-  proposal writer files intent; filing never applies a financial change.
+  proposal writer files intent; filing never applies a financial change. An
+  assistant that can run commands on your computer can also run Ledger's own
+  commands, so an applied proposal can be undone until later changes build on it.
 - **Imports retain recovery state.** Finalize archives statements and keeps
   manifests. Preserve backups and follow the recovery procedure after failures.
 
