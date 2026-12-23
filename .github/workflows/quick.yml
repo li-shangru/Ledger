@@ -1,0 +1,32 @@
+# Temporary: fast feedback on this branch. Removed before review.
+name: Quick
+on:
+  push:
+    branches: [agent/promises]
+permissions:
+  contents: read
+jobs:
+  quick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.5"
+      - run: |
+          git rm -q .github/workflows/quick.yml
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm ci
+          uv venv --python 3.14 /tmp/v
+          grep -iE '^(ruff|mypy|pytest|pytest-cov|pydantic|typer|rich|pyarrow|sqlalchemy|pandas|rapidfuzz|mcp|jsonschema|streamlit|plotly)==' requirements.lock > /tmp/r.txt
+          uv pip install --python /tmp/v/bin/python -r /tmp/r.txt
+          uv pip install --python /tmp/v/bin/python --no-deps -e .
+      - run: /tmp/v/bin/ruff check src/ledger tests
+      - if: always()
+        run: /tmp/v/bin/ruff format --diff src/ledger tests
+      - if: always()
+        run: /tmp/v/bin/mypy --check-untyped-defs src/ledger
+      - if: always()
+        run: /tmp/v/bin/python -m pytest -q --continue-on-collection-errors tests/test_proposals_apply.py tests/test_connect.py tests/test_write_server.py tests/test_planning_proposals.py tests/test_planning_operator.py tests/test_eighth_pass_audit_2026_08_26.py tests/test_proposals_isolation.py tests/test_insight_reporting.py tests/test_docs_contract.py tests/test_docs_no_home_paths.py tests/test_journal_recovery.py
