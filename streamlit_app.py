@@ -15,6 +15,7 @@ try:
     import streamlit as st
 
     from ledger.ui.context import build_app_context, choose_default_page
+    from ledger.ui.icon import TAB_ICON
     from ledger.ui.pages import (
         accounts,
         admin_data,
@@ -40,7 +41,7 @@ except ImportError as exc:  # pragma: no cover - exercised via subprocess test
 def configure_page() -> None:
     st.set_page_config(
         page_title="Ledger",
-        page_icon="Ledger",
+        page_icon=TAB_ICON,
         layout="wide",
         initial_sidebar_state="auto",
     )

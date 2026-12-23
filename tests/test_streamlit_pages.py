@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from importlib import import_module, util
 from pathlib import Path
+from xml.etree import ElementTree
+
+from ledger.ui.icon import TAB_ICON
 
 PAGE_MODULES = [
     "ledger.ui.pages.import_center",
@@ -46,3 +49,15 @@ def test_streamlit_navigation_registers_historical_investments() -> None:
     assert 'title="Investments"' in source
     assert 'icon=":material/candlestick_chart:"' in source
     assert 'url_path="investments"' in source
+
+
+def test_tab_icon_is_a_self_contained_drawing() -> None:
+    """Streamlit serves an SVG string only if it opens with the tag, and any other
+    text silently becomes a broken icon address, as "Ledger" did."""
+    source = (Path(__file__).resolve().parents[1] / "streamlit_app.py").read_text(encoding="utf-8")
+    assert "page_icon=TAB_ICON," in source
+    assert TAB_ICON.startswith("<svg ")
+
+    names = {element.tag.rsplit("}", 1)[-1] for element in ElementTree.fromstring(TAB_ICON).iter()}
+    assert names == {"svg", "clipPath", "rect", "path"}
+    assert "href" not in TAB_ICON
