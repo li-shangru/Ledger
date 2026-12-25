@@ -19,18 +19,19 @@ Locked UI and development environment: **macOS 26 · Apple silicon**.
 
 Illustrative dashboard using fictional data.
 
-**Overview:** see income, true cost, and net cash flow alongside the reporting
-period and links to supporting details.
+**Overview:** see what was left of the period with the income and true cost behind it,
+and where the money went. The answer turns black only once imported statements cover
+the whole period and nothing waits for review.
 
-![Ledger overview showing fictional income, spending, and a financial brief](docs/images/dashboard-overview.png)
+![Ledger overview with a fictional net of $2,497.60 for September and its cost by category](docs/images/dashboard-overview.png)
 
 <details>
 <summary>See category trends and spending breakdowns</summary>
 
-**Categories:** compare monthly trends and drill into the categories behind a
-spending total, here groceries, dining, and coffee.
+**Categories:** compare months and drill into the categories behind a spending total,
+here groceries, dining, and coffee.
 
-![Ledger category analysis showing fictional food spending from July to September](docs/images/dashboard-categories.png)
+![Ledger categories with fictional food spending of $1,953.39 from July to September, by month](docs/images/dashboard-categories.png)
 
 </details>
 

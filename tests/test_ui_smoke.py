@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
 from datetime import date
 from pathlib import Path
+
+import pytest
 
 from ledger.planning.reconciliation import PlanReconciliationService
 from ledger.ui import smoke
@@ -32,8 +35,6 @@ def test_route_manifest_has_unique_paths_and_expected_labels() -> None:
     assert smoke.OVERVIEW_ROUTE.path == "/overview"
     assert {route.label for route in routes if route.expects_status_grid} == {
         "Transactions",
-        "Overview",
-        "Categories",
         "Accounts",
         "Insights",
         "Budgets / Goals",
@@ -147,10 +148,44 @@ def test_smoke_refuses_to_click_mutating_controls() -> None:
     smoke.ensure_read_only_click("Goals")
 
 
+def test_every_section_the_smoke_opens_must_show_a_word_of_its_own() -> None:
+    for name, expected in (smoke.OVERVIEW_SECTIONS | smoke.CATEGORIES_SECTIONS).items():
+        assert expected, name
+        for text in expected:
+            # Its own heading would answer for a section that drew nothing.
+            assert all(option.lower() not in name.lower() for option in text.split("|"))
+
+
+@pytest.mark.parametrize(
+    ("figure", "behind", "stands_out"),
+    [
+        ("#ffffff", "#111111", True),
+        ("#111111", "#ffffff", True),
+        ("#ffffff", "#ffffff", False),
+        ("#111111", "#111111", False),
+        ("#b8b8b8", "#ffffff", False),
+    ],
+)
+def test_the_smoke_sees_a_figure_that_melts_into_its_background(
+    figure: str, behind: str, stands_out: bool
+) -> None:
+    from PIL import Image, ImageDraw
+
+    picture = Image.new("RGB", (120, 40), behind)
+    ImageDraw.Draw(picture).rectangle((20, 10, 60, 30), fill=figure)
+    content = io.BytesIO()
+    picture.save(content, format="PNG")
+    assert smoke.figure_stands_out(content.getvalue()) is stands_out
+
+
 def test_ui_smoke_evidence_text_expectations_are_non_mutating() -> None:
     assert "Ledger Evidence" in smoke.ADMIN_EVIDENCE_TEXT
-    assert "STATEMENT AUDIT" in smoke.ADMIN_EVIDENCE_TEXT
-    assert "Evidence" in smoke.OVERVIEW_EVIDENCE_TEXT
+    assert "Statement Audit" in smoke.ADMIN_EVIDENCE_TEXT
+    assert {"Audit", "Quality", "Snapshot"} <= set(smoke.OVERVIEW_SECTIONS["Evidence"])
+    assert "Financial brief" in smoke.OVERVIEW_SECTIONS
+    assert "Explain this number" in smoke.OVERVIEW_SECTIONS[smoke.HOW_TEXT]
+    for name in smoke.OVERVIEW_SECTIONS | smoke.CATEGORIES_SECTIONS:
+        smoke.ensure_read_only_click(name)
     assert smoke.ROUTE_TEXT_EXPECTATIONS["Insights"] == ("Priority Review",)
     assert set(smoke.PRIORITY_REVIEW_EVIDENCE_TEXT) == {
         "Possible duplicate charge",

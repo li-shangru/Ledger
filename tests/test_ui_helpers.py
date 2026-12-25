@@ -970,19 +970,13 @@ def test_category_spend_universe_expenses_reconcile_with_true_cost():
     assert kept[0].amount_signed == Decimal("-60.00")
 
 
-def test_merchant_drilldown_reconciles_with_canonical_spend_universe(monkeypatch):
+def test_merchant_drilldown_reconciles_with_canonical_spend_universe():
     from types import SimpleNamespace
 
-    import ledger.ui.pages.categories as page
+    from ledger.ui import answer
+    from ledger.ui.pages.categories import _counts, _merchant_spending
 
-    def txn(
-        amount,
-        category,
-        *,
-        include=True,
-        exclude=False,
-        currency="CAD",
-    ):
+    def txn(amount, category, *, include=True, exclude=False, currency="CAD"):
         return SimpleNamespace(
             amount_signed=Decimal(amount),
             cashflow_type="expense",
@@ -992,73 +986,25 @@ def test_merchant_drilldown_reconciles_with_canonical_spend_universe(monkeypatch
             category=category,
         )
 
-    rows = [
-        txn("-10.00", "Dining"),
-        txn("-100.00", "Travel", currency="USD"),
-        txn("-50.00", "Fees", exclude=True),
-        txn("-25.00", "Misc", include=False),
-    ]
-
-    class Service:
-        def get_spending_by_merchant(self, *_args, **_kwargs):
-            return {"MERCHANT": Decimal("10.00")}
-
-        def get_merchant_transactions(self, *_args, **_kwargs):
-            return rows
-
-        def get_merchant_spending_trend(self, *_args, **_kwargs):
-            return []
-
-    class Column:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            return False
-
-    class Streamlit:
-        def __init__(self):
-            self.figures = []
-            self.session_state = {}
-
-        def selectbox(self, _label, *, options, **_kwargs):
-            return options[0]
-
-        def columns(self, count, **_kwargs):
-            return [Column() for _ in range(count)]
-
-        def subheader(self, *_args, **_kwargs):
-            return None
-
-        def info(self, *_args, **_kwargs):
-            return None
-
-        def plotly_chart(self, figure, **_kwargs):
-            self.figures.append(figure)
-
-    fake_st = Streamlit()
-    captured_kpis = []
-    monkeypatch.setattr(page, "st", fake_st)
-    monkeypatch.setattr(page, "kpi_row", lambda rows: captured_kpis.extend(rows))
-    monkeypatch.setattr(page, "render_transaction_table", lambda *_args, **_kwargs: None)
-
-    page._render_merchant(
-        SimpleNamespace(
-            service=Service(),
-            start_date=date(2026, 1, 1),
-            end_date=date(2026, 1, 31),
-        )
+    expenses, total, by_category = _merchant_spending(
+        [
+            txn("-10.00", "Dining"),
+            txn("-100.00", "Travel", currency="USD"),
+            txn("-50.00", "Fees", exclude=True),
+            txn("-25.00", "Misc", include=False),
+        ]
     )
 
-    assert captured_kpis[:4] == [
-        ("Spending", "$10", None, "neg"),
-        ("Visits", "1", None),
-        ("Avg Visit", "$10.00", None),
-        ("Categories", "1", None),
-    ]
-    pie = fake_st.figures[0].data[0]
-    assert list(pie.labels) == ["Dining"]
-    assert list(pie.values) == [10.0]
+    assert total == Decimal("10.00")
+    assert len(expenses) == 1
+    assert by_category == {"Dining": Decimal("10.00")}
+    assert _counts(len(expenses), len(by_category), "category", total / len(expenses)) == (
+        "1\u00a0entry in 1\u00a0category, about $10.00 an entry."
+    )
+    band = answer.band(
+        [(total, "September")], answer=total, says="Spent.", settled=True, label="Merchant"
+    )
+    assert "$10.00" in band
 
 
 # ---------------------------------------------------------------------------

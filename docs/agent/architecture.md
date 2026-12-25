@@ -119,11 +119,39 @@ incomplete coverage remain disclosed limitations, not zero-valued facts.
 
 ## Dashboard
 
-The sidebar groups Import Center, Review Queue, and Transactions for work;
-Overview, Categories, Accounts, and historical Investments for reporting;
-Budgets / Goals and Insights for planning; and Rules / Settings plus Admin / Data
-for local configuration and maintenance. An empty database opens Import Center;
-a missing database offers **Create ledger** without requiring a CSV rebuild.
+Six words hold the thirteen pages: Overview; Statements (Import Center, Review
+Queue); Spending (Categories, Transactions); Accounts (Accounts, historical
+Investments); Planning (Insights, Budgets / Goals, Plan versus actual, Proposals);
+and Settings (Rules / Settings, Admin / Data). A word opens its first page, and the
+line under it names the others. [`shell.py`](../../src/ledger/ui/shell.py) owns the
+menu, the place of the period on each page, and the database field at the foot.
+An empty database opens Import Center; a missing database offers **Create ledger**
+without requiring a CSV rebuild.
+
+Overview and Categories open on their answer. It is black and semibold only when
+[`settlement.py`](../../src/ledger/reporting/settlement.py) finds nothing that can
+still change the period: it has entries, no undecided review group touches it, and for
+every account that matters the imported statements are shown to cover each of its days.
+Printed statement dates show those days. A month label alone shows its month only once
+the next statement is here too, because it doesn't say on which day the statement ends.
+An account with entries but no statement, a period before an account's first statement,
+long silence, an irregular rhythm and a statement still in its delivery grace are all
+doubts: the amount stands without emphasis, with one sentence that says why. Only a
+closure the owner recorded lets an account expect nothing. A statement its account's own
+cadence expected and that isn't here leaves no total, and what is still shown of the
+period is marked incomplete. That judgment withholds emphasis. It asserts neither
+real-world completeness nor that a statement was issued.
+
+A parent category's own entries count toward it on both pages, and the parts of an
+answer must add up to it before it is drawn. "What changed most" compares one whole
+calendar month with the one before and only when statements cover both; other periods
+leave it out. A name from the ledger goes into a Streamlit label through
+[`rows.as_text`](../../src/ledger/ui/rows.py), because labels are read as Markdown.
+
+The typeface, its licence and the stylesheet are text in `src/ledger/ui/`, because
+the published source holds no other kind of asset and the page fetches nothing.
+[`style.py`](../../src/ledger/ui/style.py) reaches Streamlit's widgets by test id and
+its containers by key, so check every page in a browser after a Streamlit upgrade.
 
 Pages delegate calculations and mutations to shared services. Financial brief links
 retain their exact period and evidence, explanations reconcile to displayed totals,

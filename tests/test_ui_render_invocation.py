@@ -381,6 +381,32 @@ def test_render_overview(render_test_db: Path, tmp_path: Path) -> None:
     _run_page(render_test_db, tmp_path, "ledger.ui.pages.overview")
 
 
+def _opens_every_section(db: Path, tmp_path: Path, page: str, state: str) -> None:
+    """A section draws only once it is open, so rendering the page alone misses it."""
+    from streamlit.testing.v1 import AppTest
+
+    os.environ["_LEDGER_APPTEST_DB"] = str(db)
+    at = AppTest.from_file(str(_driver_script(tmp_path, page)), default_timeout=30).run()
+    names = [
+        str(button.key).removeprefix(f"{state}_")
+        for button in at.button
+        if str(button.key).startswith(f"{state}_")
+    ]
+    assert len(names) > 4
+    for name in names:
+        at.button(key=f"{state}_{name}").click().run()
+        assert not at.exception, f"{page} {name}: {at.exception}"
+        assert at.session_state[state] == name
+
+
+def test_overview_opens_every_section(render_test_db: Path, tmp_path: Path) -> None:
+    _opens_every_section(render_test_db, tmp_path, "ledger.ui.pages.overview", "overview_more")
+
+
+def test_categories_opens_every_section(render_test_db: Path, tmp_path: Path) -> None:
+    _opens_every_section(render_test_db, tmp_path, "ledger.ui.pages.categories", "categories_more")
+
+
 def test_render_transactions(render_test_db: Path, tmp_path: Path) -> None:
     _run_page(render_test_db, tmp_path, "ledger.ui.pages.transactions")
 
