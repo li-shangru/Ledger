@@ -10,6 +10,16 @@ the canonical macOS 26 arm64 development environment. Consult each installed
 distribution's license and notice files for its terms; this document is not a
 complete license inventory of every platform's resolved dependency graph.
 
+## Typeface
+
+The dashboard is set in House Serif, a renamed subset of
+[Piazzolla](https://github.com/huertatipografica/piazzolla), copyright 2018 The
+Piazzolla Project Authors, under the
+[SIL Open Font License 1.1](../src/ledger/ui/LICENSE-HouseSerif). The license stands
+beside the font data in `src/ledger/ui/typeface.py`, and every built wheel carries both.
+The font stays under that license, not Ledger's MIT terms: keep the license with any
+copy, and don't sell the font by itself.
+
 ## Verified runtime wheels
 
 The source tree includes a reproducible builder and manifest, rather than bundled
