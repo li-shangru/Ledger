@@ -1,14 +1,25 @@
 # Status
 
-The public source baseline is v1.11.3. The [project overview](../README.md)
+The public source baseline is v1.12.0. The [project overview](../README.md)
 covers supported workflows and setup.
 
 The standard documentation entry points around the [existing documentation
 index](README.md) were added on 25 Nov 2026.
 
-## Unreleased
+## Version 1.12.0
 
-For the next release notes, naming the affected versions:
+Overview and Categories are redrawn, in black and white, light and dark. The other pages
+take the same look and keep their layout.
+
+- Both pages open with one sum and its answer. The answer stands on black only when the
+  imported statements cover the whole period and nothing in it waits for review.
+  Otherwise the page says why it is not settled and what to do next.
+- Some figures change, because version 1.11.3 and earlier got them wrong. On Categories, a
+  parent category now includes entries filed directly under it, so some totals go up. A
+  category or merchant with more than 5,000 entries counts all of them. With no income in
+  the period, the savings rate reads "No income" instead of 0.0%.
+
+What else changed, and which versions it concerns:
 
 - Version 1.11.3 and earlier applied a merchant-rule proposal from its ID alone,
   without the exact review the documentation described, and offered no undo.
@@ -27,7 +38,12 @@ For the next release notes, naming the affected versions:
   audit fails again once the advisory lists a fix, and after 31 March 2027 in any case;
   update Pillow and remove the exception then.
 - The dashboard's browser tab shows Ledger's icon. Version 1.11.3 and earlier gave it
-  an image address that does not exist.
+  an image address that does not exist. The icon stands on pure black.
+- Overview's help text said that a reward lowers true cost. It never did: cashback, rewards
+  and rebates are left out of income, and true cost stays as it is. Only the words changed.
+  The wrong words are in version 1.11.3 and earlier.
+- The locked opentelemetry-api moves from 1.45.1 to 1.45.2, which fixes CVE-2026-126360, a
+  denial of service through a crafted trace header. Version 1.11.3 locks the affected one.
 
 Use [Development and verification](agent/development.md#testing) to check source
 changes and [Local delivery](agent/delivery.md) to verify an authorized client

@@ -1,6 +1,6 @@
 # Getting started
 
-Ledger 1.11.2 requires Python 3.14. Install the core CLI and both MCP servers from
+Ledger 1.12.0 requires Python 3.14. Install the core CLI and both MCP servers from
 a Git checkout or an extracted Ledger source distribution containing
 `SOURCE_MANIFEST.json`:
 
