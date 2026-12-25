@@ -12,6 +12,7 @@ import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -198,6 +199,55 @@ def save_review_rows(db_path: Path, rows: list[dict[str, Any]]) -> None:
                     row["review_key"],
                 ),
             )
+
+
+def _posting_dates(db_path: Path, txn_ids: list[str]) -> dict[str, date]:
+    """Posting dates for these entries, whichever side of the transfer split they are on."""
+    found: dict[str, date] = {}
+    with bound_database_read_connection(
+        db_path,
+        label="Review Queue period source",
+        require_main_owner_only=True,
+        require_parent_owner_only=True,
+    ) as conn:
+        for start in range(0, len(txn_ids), 500):
+            batch = txn_ids[start : start + 500]
+            marks = ",".join("?" * len(batch))
+            for table in ("transactions", "transfers"):
+                found.update(
+                    (str(txn_id), date.fromisoformat(str(posted)[:10]))
+                    for txn_id, posted in conn.execute(
+                        f"select txn_id, posting_date from {table} where txn_id in ({marks})",
+                        batch,
+                    )
+                )
+    return found
+
+
+def pending_reviews_touching(db_path: Path, start_date: date, end_date: date) -> int:
+    """Count open review groups with an entry posted inside the period.
+
+    A group whose entries cannot all be dated counts for every period: an unknown
+    date is a reason to hold an answer open, never a reason to call it settled.
+    """
+    groups: list[list[str] | None] = []
+    for row in get_review_rows(db_path):
+        if not review_needs_decision(row):
+            continue
+        try:
+            ids = json.loads(row["txn_ids"])
+        except json.JSONDecodeError, TypeError:
+            ids = None
+        valid = isinstance(ids, list) and ids and all(isinstance(item, str) for item in ids)
+        groups.append(ids if valid else None)
+    wanted = sorted({txn_id for group in groups if group for txn_id in group})
+    dates = _posting_dates(db_path, wanted) if wanted else {}
+    return sum(
+        1
+        for group in groups
+        if group is None
+        or any(txn_id not in dates or start_date <= dates[txn_id] <= end_date for txn_id in group)
+    )
 
 
 def pending_review_count(db_path: Path) -> int:
