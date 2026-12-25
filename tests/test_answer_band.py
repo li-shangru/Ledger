@@ -271,6 +271,12 @@ def test_the_typeface_is_the_released_one_and_loads_nothing() -> None:
     )
 
 
+def test_long_keys_of_a_data_tree_wrap_instead_of_leaving_a_phone() -> None:
+    from ledger.ui.style import stylesheet
+
+    assert '[data-testid="stJson"]{overflow-wrap:anywhere}' in stylesheet()
+
+
 def test_the_stylesheet_and_theme_fetch_nothing() -> None:
     from ledger.ui.style import stylesheet
 

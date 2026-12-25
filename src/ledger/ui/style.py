@@ -331,6 +331,7 @@ _SHEET = """
 .stApp hr{margin:16px 0;border-color:var(--line)}
 @media (width < 700px){
 .stApp :is(code,[data-testid="stCode"] pre){white-space:pre-wrap!important;overflow-wrap:anywhere}
+[data-testid="stJson"]{overflow-wrap:anywhere}
 .stApp button:is([kind^="primary"],[kind^="secondary"]){width:100%}}
 @media print{.st-key-menu,.st-key-foot,[data-testid="stHeader"]{display:none}
 .st-key-answered{background:none!important}.settled :is(.big,.then,.note){color:#000!important}.is .half{display:none}}
