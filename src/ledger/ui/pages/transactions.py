@@ -313,7 +313,7 @@ def _render_recategorize(ctx: AppContext, transactions: list) -> None:
     if not transactions:
         return
 
-    with st.expander("✏️ Fix a category"):
+    with st.expander("Fix a category"):
         success_message = st.session_state.pop("recat_success_message", None)
         if isinstance(success_message, str):
             st.success(success_message)

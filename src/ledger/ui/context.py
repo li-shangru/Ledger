@@ -9,9 +9,11 @@ import os
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from html import escape
 from pathlib import Path
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from ledger.config.repository import SQLiteConfigRepository, seed_config_database
 from ledger.config.schemas import CategoriesConfig, CategoryRule
@@ -26,8 +28,10 @@ from ledger.storage.snapshots import (
     database_target_lock,
     recover_database_journal,
 )
+from ledger.ui.answer import dates
 from ledger.ui.cache import cache_database_read
 from ledger.ui.navigation import consume_brief_navigation
+from ledger.ui.shell import Frame, frame, say_instead
 
 logger = logging.getLogger(__name__)
 
@@ -343,11 +347,13 @@ def load_review_category_config(review_db: Path) -> CategoriesConfig | None:
 
 
 def render_period_controls(
+    place: DeltaGenerator | None,
     earliest: date,
     latest: date,
     *,
     requested_period: tuple[date, date] | None = None,
 ) -> tuple[date, date, str]:
+    """Draw the period in ``place``, or only resolve it for a page that shows none."""
     period_map = {
         "This Month": "this_month",
         "Last Month": "last_month",
@@ -381,43 +387,33 @@ def render_period_controls(
                 requested_period
             )
 
-    preset = st.sidebar.selectbox(
-        "Period",
-        PERIOD_PRESETS,
-        index=PERIOD_PRESETS.index(default_preset),
-        key="period_preset",
-    )
+    # The session holds the value, so the widgets take no default of their own.
+    preset = st.session_state["period_preset"] = default_preset
+    if place is not None:
+        preset = place.selectbox("Period", PERIOD_PRESETS, key="period_preset")
 
     if preset == "All Time":
         start_date, end_date = earliest, latest
     elif preset == "Custom Range":
-        start_default = st.session_state.get("custom_start_date", earliest)
-        end_default = st.session_state.get("custom_end_date", latest)
-        # Planning periods need not contain imported transactions. Keep a
-        # rolling ten-year window available, including any older imported or
-        # explicitly linked dates without changing their evidence period.
-        today = date.today()
-        minimum = min(earliest, start_default, end_default, date(today.year - 10, 1, 1))
-        maximum = max(latest, start_default, end_default, date(today.year + 10, 12, 31))
-        col1, col2 = st.sidebar.columns(2)
-        with col1:
-            start_date = st.date_input(
-                "From",
-                value=start_default,
-                min_value=minimum,
-                max_value=maximum,
-                key="custom_start_date",
+        start_date = st.session_state.setdefault("custom_start_date", earliest)
+        end_date = st.session_state.setdefault("custom_end_date", latest)
+        if place is not None:
+            # Planning periods need not contain imported transactions. Keep a
+            # rolling ten-year window available, including any older imported or
+            # explicitly linked dates without changing their evidence period.
+            today = date.today()
+            minimum = min(earliest, start_date, end_date, date(today.year - 10, 1, 1))
+            maximum = max(latest, start_date, end_date, date(today.year + 10, 12, 31))
+            ends = place.columns(2)
+            start_date = ends[0].date_input(
+                "From", min_value=minimum, max_value=maximum, key="custom_start_date"
             )
-        with col2:
-            end_date = st.date_input(
-                "To",
-                value=end_default,
-                min_value=minimum,
-                max_value=maximum,
-                key="custom_end_date",
+            end_date = ends[1].date_input(
+                "To", min_value=minimum, max_value=maximum, key="custom_end_date"
             )
         if start_date > end_date:
-            st.sidebar.warning("Start date is after end date; using the full range.")
+            if place is not None:
+                place.warning("Start date is after end date; using the full range.")
             start_date, end_date = earliest, latest
     else:
         start_date, end_date = resolve_preset_period(period_map[preset], earliest, latest)
@@ -457,12 +453,48 @@ def _render_database_recovery(db_path: Path) -> None:
     st.stop()
 
 
-def build_app_context() -> AppContext:
-    st.sidebar.title("Ledger")
-    st.sidebar.caption("Local finance workspace")
+def _render_welcome(db_path: Path) -> None:
+    action = say_instead(
+        "No ledger here yet",
+        "What came in, what went out and what is left will stand here.",
+        "Create a ledger, then add your first statement.",
+    )
+    if action.button("Create ledger", type="primary"):
+        try:
+            with database_target_lock(db_path):
+                # Explicit creation must also recreate a path whose previous
+                # database was moved away after the schema memo was filled.
+                run_migrations(db_path)
+        except Exception as exc:
+            action.error(f"Could not create the ledger: {exc}")
+        else:
+            st.rerun()
+    st.stop()
 
+
+def _foot_note(entries: int, earliest: date, latest: date, pending_reviews: int) -> str:
+    if not entries:
+        held = "No entries yet."
+    else:
+        held = f"{entries:,} {'entry' if entries == 1 else 'entries'}, {dates(earliest, latest)}."
+    if not pending_reviews:
+        waits = "Nothing waits for your review."
+    elif pending_reviews == 1:
+        waits = "1 group of entries waits for your review."
+    else:
+        waits = f"{pending_reviews:,} groups of entries wait for your review."
+    return f"{held} {waits}"
+
+
+def build_app_context(current: Frame | None = None, *, dated: bool = True) -> AppContext:
+    """Open the selected ledger and draw what every page shares.
+
+    ``dated=False`` is for a page that reads no period: it shows no control, and
+    the period chosen elsewhere stays chosen.
+    """
+    current = current or frame()
     default_db = resolve_default_db()
-    db_path_str = st.sidebar.text_input(
+    db_path_str = current.foot.text_input(
         "Database",
         value=str(default_db),
         help="Path to the SQLite ledger database.",
@@ -471,19 +503,7 @@ def build_app_context() -> AppContext:
     navigation = consume_brief_navigation(db_path)
 
     if not db_path.exists():
-        st.title("Welcome to Ledger")
-        st.info("Create a local ledger, then upload your first statements in Import Center.")
-        if st.button("Create ledger", type="primary"):
-            try:
-                with database_target_lock(db_path):
-                    # Explicit creation must also recreate a path whose previous
-                    # database was moved away after the schema memo was filled.
-                    run_migrations(db_path)
-            except Exception as exc:
-                st.error(f"Could not create the ledger: {exc}")
-            else:
-                st.rerun()
-        st.stop()
+        _render_welcome(db_path)
 
     try:
         # Hold the publisher lock across the check and initialization: an app
@@ -514,24 +534,20 @@ def build_app_context() -> AppContext:
     earliest = earliest or date.today()
     latest = latest or earliest
 
-    st.sidebar.divider()
-    st.sidebar.subheader("Date Range")
+    # An answer page without entries has no period to choose either.
+    dated = dated and (bool(stats["total_transactions"]) or current.answer is current.page)
     start_date, end_date, period_label = render_period_controls(
+        current.period if dated else None,
         earliest,
         latest,
         requested_period=(navigation.start_date, navigation.end_date) if navigation else None,
     )
-    st.sidebar.caption(f"Viewing {period_label}")
 
     review_source = get_review_source(db_path)
     review_db = review_source["db_path"]
     pending_reviews = pending_review_count(review_db)
-
-    st.sidebar.divider()
-    st.sidebar.subheader("Status")
-    st.sidebar.metric("Pending Review", pending_reviews)
-    st.sidebar.metric("Transactions", f"{stats['total_transactions']:,}")
-    st.sidebar.caption(f"Data from {stats['earliest_date']} to {stats['latest_date']}")
+    note = _foot_note(int(str(stats["total_transactions"] or 0)), earliest, latest, pending_reviews)
+    current.foot.html(f"<p>{escape(note)}</p>")
 
     return AppContext(
         db_path=db_path,

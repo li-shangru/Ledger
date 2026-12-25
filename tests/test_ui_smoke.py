@@ -32,8 +32,6 @@ def test_route_manifest_has_unique_paths_and_expected_labels() -> None:
     assert smoke.OVERVIEW_ROUTE.path == "/overview"
     assert {route.label for route in routes if route.expects_status_grid} == {
         "Transactions",
-        "Overview",
-        "Categories",
         "Accounts",
         "Insights",
         "Budgets / Goals",
@@ -149,8 +147,12 @@ def test_smoke_refuses_to_click_mutating_controls() -> None:
 
 def test_ui_smoke_evidence_text_expectations_are_non_mutating() -> None:
     assert "Ledger Evidence" in smoke.ADMIN_EVIDENCE_TEXT
-    assert "STATEMENT AUDIT" in smoke.ADMIN_EVIDENCE_TEXT
-    assert "Evidence" in smoke.OVERVIEW_EVIDENCE_TEXT
+    assert "Statement Audit" in smoke.ADMIN_EVIDENCE_TEXT
+    assert {"Audit", "Quality", "Snapshot"} <= set(smoke.OVERVIEW_SECTIONS["Evidence"])
+    assert "Financial brief" in smoke.OVERVIEW_SECTIONS
+    assert "Explain this number" in smoke.OVERVIEW_SECTIONS[smoke.HOW_TEXT]
+    for name in smoke.OVERVIEW_SECTIONS | smoke.CATEGORIES_SECTIONS:
+        smoke.ensure_read_only_click(name)
     assert smoke.ROUTE_TEXT_EXPECTATIONS["Insights"] == ("Priority Review",)
     assert set(smoke.PRIORITY_REVIEW_EVIDENCE_TEXT) == {
         "Possible duplicate charge",

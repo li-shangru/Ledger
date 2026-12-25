@@ -26,13 +26,13 @@ class SmokeRoute:
     expects_status_grid: bool = False
 
 
-OVERVIEW_ROUTE = SmokeRoute("Overview", "/overview", expects_status_grid=True)
+OVERVIEW_ROUTE = SmokeRoute("Overview", "/overview")
 SMOKE_ROUTES = [
     SmokeRoute("Import Center", "/import-center"),
     SmokeRoute("Review Queue", "/review"),
     SmokeRoute("Transactions", "/transactions", expects_status_grid=True),
     OVERVIEW_ROUTE,
-    SmokeRoute("Categories", "/categories", expects_status_grid=True),
+    SmokeRoute("Categories", "/categories"),
     SmokeRoute("Accounts", "/accounts", expects_status_grid=True),
     SmokeRoute("Investments", "/investments"),
     SmokeRoute("Insights", "/insights", expects_status_grid=True),
@@ -88,23 +88,41 @@ MUTATING_BUTTON_LABELS = {
     "Import Seed TOML",
     "Export Runtime TOML",
 }
-OVERVIEW_EVIDENCE_TEXT = (
-    "Evidence",
-    "AUDIT",
-    "QUALITY",
-    "SNAPSHOT",
-    "Financial Brief",
-    "Explain this number",
-)
+OVERVIEW_TEXT = ("Adjusted income", "True cost", "Where the money went", "What is counted")
+CATEGORIES_TEXT = ("Category", "Merchant", "What is counted")
+# Overview and Categories open on their answer. Everything behind it opens on request,
+# and each of these words must bring back what the page used to show at once.
+HOW_TEXT = "How each amount is worked out"
+OVERVIEW_SECTIONS: dict[str, tuple[str, ...]] = {
+    "Merchants": ("Savings Opportunities",),
+    "Income": (),
+    "Cash flow by month": ("Movement",),
+    "Unusual entries": ("Reporting Signals", "Recurring Costs", "Anomalies", "Largest Category"),
+    "Changes by category": (),
+    "Financial health score": (),
+    "Plans and budgets": ("Planning Readiness", "Active Goals", "Health Score"),
+    "Financial brief": ("Evidence freshness and coverage",),
+    "Evidence": ("Audit", "Quality", "Snapshot", "Pending Review", "Last Import"),
+    HOW_TEXT: ("How these numbers are calculated", "Explain this number"),
+}
+CATEGORIES_SECTIONS: dict[str, tuple[str, ...]] = {
+    "Entries": (),
+    "Merchants": (),
+    "Days of the week": ("Monday",),
+    "Budget": (),
+    "Changes since the period before": (),
+    HOW_TEXT: ("Period", "Rows", "Snapshot"),
+}
 PRIORITY_REVIEW_EVIDENCE_TEXT = (
     "Possible duplicate charge",
     "Recurring price increase possibility",
     "Unresolved reimbursement possibility",
 )
-ADMIN_EVIDENCE_TEXT = ("Ledger Evidence", "STATEMENT AUDIT", "REVIEW READINESS")
+ADMIN_EVIDENCE_TEXT = ("Ledger Evidence", "Statement Audit", "Review Readiness")
 ROUTE_TEXT_EXPECTATIONS = {
     "Import Center": ("Add statements", "Stage inbox PDFs"),
-    "Overview": OVERVIEW_EVIDENCE_TEXT,
+    "Overview": OVERVIEW_TEXT,
+    "Categories": CATEGORIES_TEXT,
     "Accounts": ("Explain this number",),
     "Insights": ("Priority Review",),
     "Budgets / Goals": ("Explain this number", "Cash Plan"),
@@ -252,9 +270,8 @@ def _wait_for_streamlit_idle(page, timeout: int = 15_000) -> None:
 
 
 def _assert_body_has_any(page, options: tuple[str, ...], label: str) -> None:
-    # Case-insensitive: the dashboard CSS renders KPI/metric labels with
-    # `text-transform: uppercase`, and innerText reflects the transformed text. These
-    # assertions check that a label is PRESENT, not how it is cased.
+    # Case-insensitive: these assertions check that a label is PRESENT, not how it is
+    # cased, and a stylesheet can change the case that innerText reports.
     try:
         page.wait_for_function(
             """(options) => {
@@ -387,6 +404,80 @@ def _assert_route(
         "screenshot": str(screenshot_path),
         "status_cells": len(state["statusCells"]),
     }
+
+
+def _select_all_time(page) -> None:
+    from playwright.sync_api import expect
+
+    ensure_read_only_click("All Time")
+    period = page.get_by_role("combobox", name="Period", exact=True)
+    period.scroll_into_view_if_needed()
+    period.click()
+    expect(period).to_have_attribute("aria-expanded", "true")
+    period.fill("All Time")
+    period_option = page.get_by_role("option", name="All Time", exact=True)
+    expect(period_option).to_be_visible()
+    period_option_id = period_option.get_attribute("id")
+    assert period_option_id, "The All Time option must expose an ID for keyboard focus"
+    period.press("ArrowDown")
+    expect(period).to_have_attribute("aria-activedescendant", period_option_id)
+    # Select the focused option without racing the dropdown's positioning animation.
+    period.press("Enter")
+    _wait_for_streamlit_idle(page)
+    expect(period).to_have_value("All Time")
+    expect(period).to_have_attribute("aria-expanded", "false")
+
+
+def _assert_opened_sections(
+    page,
+    route: SmokeRoute,
+    sections: dict[str, tuple[str, ...]],
+    base_url: str,
+    screenshot_dir: Path,
+) -> dict[str, Any]:
+    """Open every section behind an answer page, and close it again."""
+    page.goto(_route_url(base_url, route), wait_until="domcontentloaded")
+    page.get_by_role("button", name=HOW_TEXT, exact=True).wait_for(timeout=15_000)
+    _wait_for_streamlit_idle(page)
+    _select_all_time(page)
+    opened = page.locator(".st-key-section_opened")
+    for name, expected in sections.items():
+        ensure_read_only_click(name)
+        opener = page.locator('[class*="st-key-row_"]').get_by_role("button", name=name, exact=True)
+        opener.click()
+        opened.get_by_role("heading", name=name, exact=True).wait_for(timeout=15_000)
+        _wait_for_streamlit_idle(page)
+        _assert_body_contains(page, expected, f"{route.label} -> {name}")
+        banned_tokens = detect_banned_tokens(_body_text(page))
+        if banned_tokens:
+            raise AssertionError(f"{route.label} -> {name}: {', '.join(banned_tokens)}")
+        _capture_screenshot(
+            page, screenshot_dir / f"interaction-{_slug(route.label)}-{_slug(name)}.png"
+        )
+        opener.click()
+        opened.wait_for(state="detached", timeout=15_000)
+        _wait_for_streamlit_idle(page)
+    return {"interaction": f"{route.label} -> {len(sections)} sections", "sections": list(sections)}
+
+
+def _assert_menu(page, base_url: str) -> dict[str, Any]:
+    """Six words, and every page within one press of the page that opens behind its word."""
+    from ledger.ui.shell import MENU
+
+    reached = set()
+    for word, paths in MENU.items():
+        page.goto(_route_url(base_url, OVERVIEW_ROUTE), wait_until="domcontentloaded")
+        words = page.locator(".st-key-menu_words")
+        words.get_by_role("link", name=word, exact=True).click()
+        page.wait_for_url(f"**/{paths[0]}", timeout=15_000)
+        _wait_for_streamlit_idle(page)
+        reached.add(paths[0])
+        for link in page.locator(".st-key-menu_pages a").all():
+            reached.add(str(link.get_attribute("href")).rstrip("/").rsplit("/", 1)[-1])
+    expected = {route.path.lstrip("/") for route in SMOKE_ROUTES}
+    if reached != expected:
+        raise AssertionError(f"Menu does not reach every page: {sorted(expected ^ reached)}")
+    return {"interaction": "Menu", "pages": len(reached)}
 
 
 def _assert_goals_tab(page, base_url: str, screenshot_dir: Path) -> dict[str, Any]:
@@ -616,23 +707,7 @@ def _assert_reconciliation_evidence(page, base_url: str, screenshot_dir: Path) -
         wait_until="domcontentloaded",
     )
     _wait_for_streamlit_idle(page)
-    ensure_read_only_click("All Time")
-    period = page.get_by_role("combobox", name="Period", exact=True)
-    period.scroll_into_view_if_needed()
-    period.click()
-    expect(period).to_have_attribute("aria-expanded", "true")
-    period.fill("All Time")
-    period_option = page.get_by_role("option", name="All Time", exact=True)
-    expect(period_option).to_be_visible()
-    period_option_id = period_option.get_attribute("id")
-    assert period_option_id, "The All Time option must expose an ID for keyboard focus"
-    period.press("ArrowDown")
-    expect(period).to_have_attribute("aria-activedescendant", period_option_id)
-    # Select the focused option without racing the dropdown's positioning animation.
-    period.press("Enter")
-    _wait_for_streamlit_idle(page)
-    expect(period).to_have_value("All Time")
-    expect(period).to_have_attribute("aria-expanded", "false")
+    _select_all_time(page)
     label = "2025-08-13 · SYNTHETIC VARIABLE SUBSCRIPTION · amount and date difference"
     ensure_read_only_click(label)
     occurrence = page.get_by_role("combobox", name="Expected occurrence", exact=True)
@@ -729,6 +804,14 @@ def run_smoke(
                 results.append(_assert_route(page, route, base_url, screenshot_dir, "mobile"))
 
             page.set_viewport_size({"width": 1280, "height": 900})
+            results.append(_assert_menu(page, base_url))
+            for route, sections in (
+                (OVERVIEW_ROUTE, OVERVIEW_SECTIONS),
+                (SmokeRoute("Categories", "/categories"), CATEGORIES_SECTIONS),
+            ):
+                results.append(
+                    _assert_opened_sections(page, route, sections, base_url, screenshot_dir)
+                )
             results.append(_assert_import_center_readiness(page, base_url, screenshot_dir))
             results.append(_assert_review_queue_guardrails(page, base_url, screenshot_dir))
             results.append(_assert_goals_tab(page, base_url, screenshot_dir))

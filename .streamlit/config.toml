@@ -7,3 +7,57 @@ gatherUsageStats = false
 [server]
 address = "127.0.0.1"
 headless = true
+
+# The house look: black and white in both schemes, and nothing fetched. The faces
+# named here are defined by the page itself (ledger.ui.typeface).
+[client]
+toolbarMode = "viewer"
+showErrorLinks = false
+
+[theme]
+font = '"House Text", Charter, "Noto Serif", Cambria, serif'
+headingFont = '"House Display", Charter, "Noto Serif", Cambria, serif'
+baseFontSize = 17
+headingFontWeights = 400
+baseRadius = "none"
+buttonRadius = "none"
+showWidgetBorder = true
+linkUnderline = true
+
+[theme.light]
+primaryColor = "#111111"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#111111"
+linkColor = "#111111"
+borderColor = "#111111"
+redColor = "#b3261e"
+orangeColor = "#595959"
+yellowColor = "#595959"
+blueColor = "#595959"
+greenColor = "#595959"
+violetColor = "#595959"
+codeTextColor = "#111111"
+codeBackgroundColor = "#ffffff"
+dataframeBorderColor = "#d6d6d6"
+dataframeHeaderBackgroundColor = "#ffffff"
+chartCategoricalColors = ["#111111", "#767676", "#a8a8a8", "#454545", "#8f8f8f", "#c4c4c4"]
+
+[theme.dark]
+primaryColor = "#f1f1f1"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#000000"
+textColor = "#f1f1f1"
+linkColor = "#f1f1f1"
+borderColor = "#f1f1f1"
+redColor = "#ffb4ab"
+orangeColor = "#b8b8b8"
+yellowColor = "#b8b8b8"
+blueColor = "#b8b8b8"
+greenColor = "#b8b8b8"
+violetColor = "#b8b8b8"
+codeTextColor = "#f1f1f1"
+codeBackgroundColor = "#000000"
+dataframeBorderColor = "#454545"
+dataframeHeaderBackgroundColor = "#000000"
+chartCategoricalColors = ["#f1f1f1", "#8f8f8f", "#5f5f5f", "#c4c4c4", "#767676", "#454545"]

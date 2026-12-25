@@ -12,14 +12,11 @@ from typing import Any
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from plotly.colors import qualitative
 
 from ledger.core import Transaction
+from ledger.ui import shell
 from ledger.utils.text import neutralize_csv_cell
-
-# Shared visual accent + money tones (kept in sync with the CSS in streamlit_app.py).
-ACCENT = "#4f46e5"
-POSITIVE = "#16a34a"
-NEGATIVE = "#dc2626"
 
 # Money format for st.column_config.NumberColumn. The printf form "$%.2f" places the
 # minus AFTER the symbol ("$-71.45"), which reads as a positive amount at a glance and
@@ -58,20 +55,9 @@ def truncation_notice(count: int, limit: int, *, kpis_limited: bool = True) -> s
 
 
 def page_header(title: str, caption: str | None = None, status: str | None = None) -> None:
-    caption_html = f'<div class="ledger-page-caption">{escape(caption)}</div>' if caption else ""
-    status_html = f'<span class="ledger-status">{escape(status)}</span>' if status else ""
-    st.markdown(
-        f"""
-        <div class="ledger-page-header">
-            <div>
-                <h1>{escape(title)}</h1>
-                {caption_html}
-            </div>
-            {status_html}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    caption_html = f'<p class="note">{escape(caption)}</p>' if caption else ""
+    status_html = f'<p class="note status">{escape(status)}</p>' if status else ""
+    shell.frame().head.html(f"<h1>{escape(title)}</h1>{caption_html}{status_html}")
 
 
 def metric_row(metrics: Iterable[tuple[str, str, str | None]]) -> None:
@@ -163,7 +149,8 @@ def kpi_row(
     """Render a page's headline KPI row with primary emphasis (accent border, larger
     values). Each metric is ``(label, value, detail)`` with an optional 4th ``tone`` of
     ``"pos"``/``"neg"`` to color money green/red. Canonical KPI renderer so the hero row
-    looks consistent on every page."""
+    looks consistent on every page. The tones stay in the markup for the page's own words;
+    the look gives money no color."""
     items: list[dict[str, str | None]] = []
     for metric in metrics:
         label, value, detail = metric[0], metric[1], metric[2]
@@ -253,6 +240,32 @@ def render_transaction_table(
     return df
 
 
+def render_drift_table(category_drift: list[dict]) -> None:
+    """How each category moved against the period before, in the same words everywhere."""
+    st.dataframe(
+        pd.DataFrame(category_drift).rename(
+            columns={
+                "category": "Category",
+                "current": "Current",
+                "previous": "Previous",
+                "change": "Change",
+                "change_pct": "Change %",
+                "is_new": "New",
+                "direction": "Direction",
+            }
+        ),
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Current": st.column_config.NumberColumn("Current", format=CURRENCY_FORMAT),
+            "Previous": st.column_config.NumberColumn("Previous", format=CURRENCY_FORMAT),
+            "Change": st.column_config.NumberColumn("Change", format=CURRENCY_FORMAT),
+            "Change %": st.column_config.NumberColumn("Change %", format="%.1f%%"),
+        },
+        height=280,
+    )
+
+
 def download_dataframe(label: str, df: pd.DataFrame, filename: str) -> None:
     if df.empty:
         return
@@ -301,19 +314,64 @@ def _theme_is_dark() -> bool:
         return False
 
 
+def chart_ink() -> str:
+    """The one color a chart is drawn in; shape and outline tell its series apart."""
+    return "#f1f1f1" if _theme_is_dark() else "#111111"
+
+
+DEFAULT_PLOTLY_COLORS = frozenset(qualitative.Plotly)
+_LIGHT_INKS = ("#111111", "#767676", "#a8a8a8", "#454545", "#8f8f8f")
+_DARK_INKS = ("#f1f1f1", "#8f8f8f", "#5f5f5f", "#c4c4c4", "#767676")
+_DASHES = ("solid", "dash", "dot", "dashdot", "longdash")
+_SYMBOLS = ("circle", "square-open", "diamond", "cross", "triangle-up-open", "x", "star-open")
+_PATTERNS = ("", "/", ".", "x", "-")
+
+
+def _ink_series(fig: go.Figure) -> None:
+    """Tell series apart by grey and by form, so no reader depends on color.
+
+    A series that already has its own color or dash keeps it. Plotly Express writes
+    its default palette into every trace, which counts as having none.
+    """
+    inks = _DARK_INKS if _theme_is_dark() else _LIGHT_INKS
+
+    def unset(color: Any) -> bool:
+        return color is None or color in DEFAULT_PLOTLY_COLORS
+
+    for index, trace in enumerate(fig.data):
+        ink = inks[index % len(inks)]
+        if trace.type in ("scatter", "scattergl"):
+            if unset(trace.line.color):
+                trace.line.color = ink
+            if trace.line.dash is None:
+                trace.line.dash = _DASHES[index % len(_DASHES)]
+            if unset(trace.marker.color):
+                # Marks alone are small, so they keep the full ink and differ by form.
+                trace.marker.color = inks[0] if trace.mode == "markers" else ink
+            if trace.marker.symbol in (None, "circle"):
+                trace.marker.symbol = _SYMBOLS[index % len(_SYMBOLS)]
+        elif trace.type == "bar" and unset(trace.marker.color):
+            trace.marker.color = ink
+            trace.marker.pattern.shape = _PATTERNS[index % len(_PATTERNS)]
+        elif trace.type == "pie" and trace.marker.colors is None:
+            trace.marker.colors = [inks[slot % len(inks)] for slot in range(len(trace.labels))]
+            trace.marker.line = {"color": "#808080", "width": 1}
+
+
 def style_fig(fig: go.Figure) -> go.Figure:
     """Make a Plotly figure transparent and theme-aware.
 
     ``plotly_white`` bakes in dark text on a white canvas, which is unreadable on a dark
     Streamlit theme. Instead the canvas goes transparent and the font/grid colors follow
     the active theme, so one chart definition reads well in both light and dark."""
-    dark = _theme_is_dark()
-    font_color = "#e5e7eb" if dark else "#374151"
-    grid_color = "rgba(148, 163, 184, 0.20)" if dark else "rgba(15, 23, 42, 0.08)"
+    _ink_series(fig)
+    font_color = chart_ink()
+    grid_color = "rgba(128, 128, 128, 0.3)"
     fig.update_layout(
         paper_bgcolor="rgba(0, 0, 0, 0)",
         plot_bgcolor="rgba(0, 0, 0, 0)",
-        font={"color": font_color},
+        font={"color": font_color, "family": "House Text, Charter, serif"},
+        separators=".,",
     )
     fig.update_xaxes(gridcolor=grid_color, zerolinecolor=grid_color)
     fig.update_yaxes(gridcolor=grid_color, zerolinecolor=grid_color)
@@ -330,14 +388,14 @@ def bar_chart(
 ) -> go.Figure:
     if orientation == "h":
         chart_height = max(height, 110 + len(labels) * 28)
-        fig = go.Figure(go.Bar(x=values, y=labels, orientation="h", marker_color=ACCENT))
+        fig = go.Figure(go.Bar(x=values, y=labels, orientation="h", marker_color=chart_ink()))
         fig.update_layout(
             yaxis={"autorange": "reversed", "automargin": True, "tickfont": {"size": 11}},
             xaxis={"automargin": True},
         )
     else:
         chart_height = height
-        fig = go.Figure(go.Bar(x=labels, y=values, marker_color=ACCENT))
+        fig = go.Figure(go.Bar(x=labels, y=values, marker_color=chart_ink()))
     layout = {
         "height": chart_height,
         "margin": {
@@ -367,7 +425,9 @@ def line_chart(
 ) -> go.Figure:
     fig = go.Figure()
     fig.add_trace(
-        go.Scatter(x=x, y=y, mode="lines+markers", name=name, line={"width": 3, "color": ACCENT})
+        go.Scatter(
+            x=x, y=y, mode="lines+markers", name=name, line={"width": 2, "color": chart_ink()}
+        )
     )
     layout = {
         "height": height,

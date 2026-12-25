@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -17,25 +18,26 @@ from ledger.insights import InsightEngine
 from ledger.planning import BudgetService, PlanningReadinessService
 from ledger.query import LedgerQueryService
 from ledger.reporting import FinancialBriefService, ReportSnapshotService
+from ledger.reporting.settlement import PeriodSettlement, period_settlement
 from ledger.rules import RuleApplicationService
+from ledger.ui import answer, rows, shell
 from ledger.ui.cache import cache_database_read
 from ledger.ui.components import (
     CURRENCY_FORMAT,
-    NEGATIVE,
-    POSITIVE,
     bar_chart,
     build_hierarchical_spending,
+    chart_ink,
     format_currency,
     format_currency_precise,
-    kpi_row,
-    page_header,
     period_status_strip,
+    render_drift_table,
     status_grid,
     style_fig,
 )
 from ledger.ui.context import AppContext
 from ledger.ui.financial_brief import render_financial_brief
 from ledger.ui.metric_explanations import render_metric_explanations
+from ledger.ui.navigation import BriefContext
 from ledger.utils.dates import next_month_start as _next_month_start
 from ledger.utils.dates import year_month
 
@@ -89,6 +91,14 @@ def _cached_monthly_kpis(db_path_str: str, month_start: date, month_end: date) -
     return LedgerQueryService(Path(db_path_str)).compute_true_cost_kpis(month_start, month_end)
 
 
+@cache_database_read
+def _cached_snapshot(db_path_str: str, start_date: date, end_date: date) -> dict | None:
+    """Several of the page's sections read this one report. It is not stored."""
+    return ReportSnapshotService(Path(db_path_str)).snapshot_for_period(
+        start_date, end_date, source="streamlit_overview", persist=False
+    )
+
+
 def _status_text(value: object) -> str:
     return "Never" if value is None else str(value)
 
@@ -113,10 +123,21 @@ def _monthly_cashflow(db_path_str: str, start: date, end: date) -> pd.DataFrame:
 
 
 def _cashflow_chart(df: pd.DataFrame) -> go.Figure:
+    ink = chart_ink()
+    outline = {"color": "rgba(0, 0, 0, 0)", "line": {"color": ink, "width": 1.5}}
     fig = go.Figure()
-    fig.add_trace(go.Bar(x=df["Month"], y=df["Income"], name="Income", marker_color=POSITIVE))
-    fig.add_trace(go.Bar(x=df["Month"], y=df["Expenses"], name="Expenses", marker_color=NEGATIVE))
-    fig.add_trace(go.Scatter(x=df["Month"], y=df["Net"], name="Net", mode="lines+markers"))
+    fig.add_trace(go.Bar(x=df["Month"], y=df["Income"], name="Income", marker=outline))
+    fig.add_trace(go.Bar(x=df["Month"], y=df["Expenses"], name="Expenses", marker_color=ink))
+    fig.add_trace(
+        go.Scatter(
+            x=df["Month"],
+            y=df["Net"],
+            name="Net",
+            mode="lines+markers",
+            line={"color": "#808080", "width": 2, "dash": "dot"},
+            marker={"color": "#808080", "size": 8, "symbol": "diamond"},
+        )
+    )
     fig.update_layout(
         height=380,
         barmode="group",
@@ -192,15 +213,12 @@ def _render_baseline_notice(snapshot: dict | None) -> None:
     )
 
 
-def _render_reporting_signals(snapshot: dict | None) -> None:
+def _render_report_counts(snapshot: dict | None) -> None:
     if not snapshot:
         return
     payload = snapshot.get("payload") or {}
     recurring = payload.get("recurring_costs") or []
     top_categories = payload.get("top_categories") or []
-    movement = payload.get("income_spend_net_movement") or {}
-    cost_candidates = payload.get("cost_cutting_candidates") or []
-    category_drift = payload.get("category_drift") or []
 
     st.subheader("Reporting Signals")
     cols = st.columns(3)
@@ -240,6 +258,12 @@ def _render_reporting_signals(snapshot: dict | None) -> None:
             height=250,
         )
 
+
+def _render_reporting_signals(snapshot: dict | None) -> None:
+    """Income, spending and net against the period before."""
+    if not snapshot:
+        return
+    movement = (snapshot.get("payload") or {}).get("income_spend_net_movement") or {}
     st.subheader("Movement")
     _render_baseline_notice(snapshot)
     move_cols = st.columns(3)
@@ -266,53 +290,31 @@ def _render_reporting_signals(snapshot: dict | None) -> None:
             delta_color=delta_color,
         )
 
-    c1, c2 = st.columns(2, gap="large")
-    with c1:
-        st.subheader("Savings Opportunities")
-        if cost_candidates:
-            st.dataframe(
-                pd.DataFrame(cost_candidates).rename(
-                    columns={"merchant": "Merchant", "amount": "Amount", "reason": "Reason"}
-                ),
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Amount": st.column_config.NumberColumn("Amount", format=CURRENCY_FORMAT)
-                },
-                height=280,
-            )
-        else:
-            st.caption("No savings candidates found in the current snapshot.")
-    with c2:
-        st.subheader("Category Drift")
-        if category_drift:
-            st.dataframe(
-                pd.DataFrame(category_drift).rename(
-                    columns={
-                        "category": "Category",
-                        "current": "Current",
-                        "previous": "Previous",
-                        "change": "Change",
-                        # change_pct was absent from this map AND from column_config,
-                        # so it rendered as a raw snake_case header with unformatted
-                        # floats with excess decimal places beside $-formatted siblings.
-                        "change_pct": "Change %",
-                        "is_new": "New",
-                        "direction": "Direction",
-                    }
-                ),
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Current": st.column_config.NumberColumn("Current", format=CURRENCY_FORMAT),
-                    "Previous": st.column_config.NumberColumn("Previous", format=CURRENCY_FORMAT),
-                    "Change": st.column_config.NumberColumn("Change", format=CURRENCY_FORMAT),
-                    "Change %": st.column_config.NumberColumn("Change %", format="%.1f%%"),
-                },
-                height=280,
-            )
-        else:
-            st.caption("No category drift found in the current snapshot.")
+
+def _render_savings_opportunities(snapshot: dict | None) -> None:
+    cost_candidates = ((snapshot or {}).get("payload") or {}).get("cost_cutting_candidates") or []
+    st.subheader("Savings Opportunities")
+    if not cost_candidates:
+        st.caption("No savings candidates found in the current snapshot.")
+        return
+    st.dataframe(
+        pd.DataFrame(cost_candidates).rename(
+            columns={"merchant": "Merchant", "amount": "Amount", "reason": "Reason"}
+        ),
+        width="stretch",
+        hide_index=True,
+        column_config={"Amount": st.column_config.NumberColumn("Amount", format=CURRENCY_FORMAT)},
+        height=280,
+    )
+
+
+def _render_category_drift(snapshot: dict | None) -> None:
+    _render_baseline_notice(snapshot)
+    category_drift = ((snapshot or {}).get("payload") or {}).get("category_drift") or []
+    if not category_drift:
+        st.caption("No category drift found in the current snapshot.")
+        return
+    render_drift_table(category_drift)
 
 
 def _render_metric_definitions() -> None:
@@ -323,10 +325,10 @@ def _render_metric_definitions() -> None:
     near-identical names -- so the same period showed two different Income and Net
     figures with nothing to reconcile them.
     """
-    with st.expander("How these numbers are calculated"):
+    with st.expander("How these numbers are calculated", expanded=True):
         st.markdown(
             "**Offsets** pair a refund, reimbursement, or reward with the expense it "
-            "cancels, so a $140 counselling fee reimbursed later nets to $0 rather "
+            "cancels, so a \\$140 counselling fee reimbursed later nets to \\$0 rather "
             "than counting as both spending and income.\n\n"
             "- **Adjusted Income** — income minus the credits that were matched to an "
             "expense as an offset (those are not new money).\n"
@@ -636,64 +638,200 @@ def _evidence_status_items(evidence: dict) -> list[dict[str, str | None]]:
 
 def _render_evidence_status(ctx: AppContext) -> None:
     evidence = EvidenceService(ctx.db_path).summary(pending_reviews=ctx.pending_reviews)
-    st.subheader("Evidence")
+    st.subheader("Checks")
     status_grid(_evidence_status_items(evidence))
 
 
-def render(ctx: AppContext) -> None:
-    page_header(
-        "Overview",
-        "A compact status view for the selected period.",
-        status=ctx.period_label,
+def _movement(
+    brief: dict[str, Any], start: date, end: date
+) -> tuple[str, str, BriefContext | None] | None:
+    """The brief's largest category movement as one sentence, with where to look."""
+    for observation in brief.get("observations") or []:
+        if observation.get("title") != "Largest category movement":
+            continue
+        direction = {"higher": "more", "lower": "less"}.get(str(observation.get("direction")))
+        category, moved = observation.get("subject"), observation.get("amount")
+        comparison = brief.get("comparison") or {}
+        if not category or direction is None or moved is None or not comparison.get("days"):
+            return None
+        began = date.fromisoformat(comparison["start"])
+        ended = date.fromisoformat(comparison["end"])
+        before = answer.dates(began, ended, year=began.year != end.year)
+        exact = answer.amount(abs(Decimal(str(moved))), symbol="$")
+        sentence = (
+            f"{category} cost {exact} {direction} than in the "
+            f"{comparison['days']}{answer.NBSP}days before, {before}."
+        )
+        return (
+            sentence,
+            str(category),
+            BriefContext("categories", start, end, "category", str(category), ()),
+        )
+    return None
+
+
+def _render_band(
+    ctx: AppContext, frame: shell.Frame, kpis: dict, settlement: PeriodSettlement
+) -> None:
+    working = [(kpis["income"], "Adjusted income"), (-kpis["expenses"], "True cost")]
+    missing = bool(settlement.missing)
+    dates = answer.dates(ctx.start_date, ctx.end_date)
+    if missing:
+        says = answer.missing_sentence(settlement)
+    else:
+        name = "Adjusted net" if settlement.settled else "Adjusted net so far"
+        says = rows.settled_words(settlement, f"{name}, {dates}")
+    frame.answer.html(
+        answer.band(
+            working,
+            answer=None if missing else kpis["net"],
+            says=says,
+            settled=settlement.settled,
+            label=f"What was left, {dates}",
+        )
+    )
+    rows.settling_action(frame.answer, settlement)
+
+
+def _render_where_it_went(
+    ctx: AppContext, spending: dict, kpis: dict, settlement: PeriodSettlement
+) -> None:
+    hierarchy = build_hierarchical_spending(spending, ctx.category_config)
+    totals = sorted(hierarchy["parent_totals"].items(), key=lambda item: item[1], reverse=True)
+    with st.container(key="section_where", gap=None):
+        st.html("<h2>Where the money went</h2>")
+        if not totals:
+            rows.sentences(st, "No spending found for this period.")
+            return
+        with st.container(key="near_where", gap=None):
+            st.html(answer.amounts_head("Category", "True cost"))
+            for index, (category, cost) in enumerate(totals):
+                with st.container(key=f"amount_{index}", gap=None):
+                    context = BriefContext(
+                        "categories", ctx.start_date, ctx.end_date, "category", category, ()
+                    )
+                    if not rows.link_to(st, "categories", category, context):
+                        rows.sentences(st, category)
+                    st.html(answer.bar_and_amount(cost, totals[0][1]))
+            # A category that got back more than it cost isn't spending and has no
+            # row, yet it is part of the total. Its share is named, not hidden.
+            rest = kpis["expenses"] - sum((cost for _name, cost in totals), Decimal(0))
+            if rest:
+                st.html(answer.amounts_plain("Categories that were paid back more", rest))
+            st.html(
+                answer.amounts_total(
+                    "Total",
+                    None if settlement.missing else kpis["expenses"],
+                    settled=settlement.settled,
+                )
+            )
+
+
+def _render_merchants(ctx: AppContext) -> None:
+    db_path = str(ctx.db_path)
+    merchants = _cached_spending_by_merchant(db_path, ctx.start_date, ctx.end_date, top_n=10)
+    if merchants:
+        labels = list(merchants)[:10]
+        values = [float(value) for value in merchants.values()][:10]
+        st.plotly_chart(bar_chart(labels, values, orientation="h"), width="stretch")
+    else:
+        st.info("No merchant spending found for this period.")
+    _render_savings_opportunities(_cached_snapshot(db_path, ctx.start_date, ctx.end_date))
+
+
+def _render_income(ctx: AppContext) -> None:
+    income_sources = _cached_income_sources(str(ctx.db_path), ctx.start_date, ctx.end_date, top_n=8)
+    if not income_sources:
+        st.info("No income transactions found for this period.")
+        return
+    income_df = pd.DataFrame(
+        {
+            "Source": list(income_sources.keys()),
+            "Amount": [format_currency_precise(value) for value in income_sources.values()],
+        }
+    )
+    st.dataframe(income_df, width="stretch", hide_index=True)
+
+
+def _render_cash_flow(ctx: AppContext) -> None:
+    db_path = str(ctx.db_path)
+    cashflow = _monthly_cashflow(db_path, ctx.start_date, ctx.end_date)
+    if not cashflow.empty:
+        st.plotly_chart(_cashflow_chart(cashflow), width="stretch")
+    else:
+        st.info("Not enough monthly cashflow data for the selected range.")
+    _render_reporting_signals(_cached_snapshot(db_path, ctx.start_date, ctx.end_date))
+
+
+def _render_unusual(ctx: AppContext) -> None:
+    # Reuse the anomalies already computed inside the snapshot (payload['anomalies'] =
+    # list of dicts with keys: txn_id, date, merchant, category, amount). This avoids
+    # a redundant second detection pass.
+    snapshot = _cached_snapshot(str(ctx.db_path), ctx.start_date, ctx.end_date)
+    anomalies = list(((snapshot or {}).get("payload") or {}).get("anomalies") or [])
+    if anomalies:
+        anomaly_df = pd.DataFrame(
+            [
+                {
+                    "Date": date.fromisoformat(item["date"]),
+                    "Merchant": item.get("merchant") or "-",
+                    "Category": item.get("category"),
+                    "Amount": float(item["amount"]),
+                }
+                for item in anomalies[:8]
+            ]
+        )
+        st.dataframe(
+            anomaly_df,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Date": st.column_config.DateColumn("Date", format="YYYY-MM-DD"),
+                "Amount": st.column_config.NumberColumn("Amount", format=CURRENCY_FORMAT),
+            },
+        )
+    else:
+        st.caption("No unusual transactions detected for this period.")
+    _render_report_counts(snapshot)
+
+
+def _readiness(ctx: AppContext) -> dict:
+    return PlanningReadinessService(ctx.db_path, prepare_schema=False).summary(
+        ctx.start_date, ctx.end_date, pending_reviews=ctx.pending_reviews
     )
 
-    db_path_str = str(ctx.db_path)
-    service = ctx.service
-    with st.spinner("Loading overview…"):
-        snapshot = ReportSnapshotService(ctx.db_path).snapshot_for_period(
-            ctx.start_date,
-            ctx.end_date,
-            source="streamlit_overview",
-            persist=False,
-        )
-        kpis = _cached_true_cost_kpis(db_path_str, ctx.start_date, ctx.end_date)
-        financial_brief = _cached_financial_brief(
-            db_path_str,
-            ctx.start_date,
-            ctx.end_date,
-        )
-        latest_health = service.get_latest_health_score()
-        # Built ONCE and shared by the caption, the warning, and the tile below.
-        # Three surfaces render this score and only the caption used to explain
-        # it; computing the basis per surface would have let them drift again.
-        readiness = PlanningReadinessService(ctx.db_path, prepare_schema=False).summary(
-            ctx.start_date,
-            ctx.end_date,
-            pending_reviews=ctx.pending_reviews,
-        )
-    expenses = kpis["expenses"]
-    income = kpis["income"]
-    net = kpis["net"]
-    savings_rate = (net / income * 100) if income else Decimal("0")
 
-    kpi_row(
-        [
-            ("Adjusted Income", format_currency(income), "net of offsets", "pos"),
-            (
-                "True Cost",
-                format_currency(expenses),
-                f"{format_currency(kpis['offsets'])} offsets",
-                "neg",
-            ),
-            (
-                "Adjusted Net",
-                format_currency(net),
-                f"{float(savings_rate):.1f}% savings rate",
-                "pos" if net >= 0 else "neg",
-            ),
-            ("Transactions", f"{kpis['transaction_count']:,}", None),
-        ]
+def _render_health(ctx: AppContext) -> None:
+    latest_health = ctx.service.get_latest_health_score()
+    if not latest_health:
+        st.info("No financial health score has been computed yet.")
+        return
+    # The caption, the warning and the Plans tile share this one basis.
+    _render_health_score(
+        latest_health, data_through=ctx.latest, basis=_readiness(ctx)["health_basis"]
     )
+
+
+def _render_plans(ctx: AppContext) -> None:
+    _render_planning_readiness(_readiness(ctx))
+    _render_planning_status(ctx)
+
+
+def _render_evidence(ctx: AppContext) -> None:
+    snapshot = _cached_snapshot(str(ctx.db_path), ctx.start_date, ctx.end_date)
+    kpis = _cached_true_cost_kpis(str(ctx.db_path), ctx.start_date, ctx.end_date)
+    period_status_strip(
+        start_date=ctx.start_date,
+        end_date=ctx.end_date,
+        row_count=int(kpis["transaction_count"]),
+        snapshot=snapshot,
+        source="Snapshot + live queries",
+    )
+    _render_status_strip(ctx, snapshot)
+    _render_evidence_status(ctx)
+
+
+def _render_how(ctx: AppContext) -> None:
     _render_metric_definitions()
     render_metric_explanations(
         ctx.db_path,
@@ -708,108 +846,70 @@ def render(ctx: AppContext) -> None:
         },
         key="overview",
     )
-    period_status_strip(
-        start_date=ctx.start_date,
-        end_date=ctx.end_date,
-        row_count=int(kpis["transaction_count"]),
-        snapshot=snapshot,
-        source="Snapshot + live queries",
-    )
-    render_financial_brief(financial_brief)
 
-    if latest_health:
-        _render_health_score(
-            latest_health,
-            data_through=ctx.latest,
-            basis=readiness["health_basis"],
+
+def render(ctx: AppContext) -> None:
+    db_path = str(ctx.db_path)
+    frame = shell.frame("overview")
+    frame.head.html('<h1 class="hide">Overview</h1>')
+    kpis = _cached_true_cost_kpis(db_path, ctx.start_date, ctx.end_date)
+    settlement = period_settlement(
+        ctx.db_path, ctx.start_date, ctx.end_date, review_db=ctx.review_db
+    )
+    _render_band(ctx, frame, kpis, settlement)
+
+    brief = _cached_financial_brief(db_path, ctx.start_date, ctx.end_date)
+    movement = _movement(brief, ctx.start_date, ctx.end_date)
+    if movement:
+        sentence, category, context = movement
+        changed = rows.row(st, "changed", "What changed most")
+        line = changed.container(key="inline_changed", gap=None)
+        rows.sentences(line, f"{sentence} ")
+        rows.link_to(line, "categories", f"Show {category}", context)
+
+    spending = _cached_true_cost_by_category(db_path, ctx.start_date, ctx.end_date)
+    _render_where_it_went(ctx, spending, kpis, settlement)
+
+    sections: dict[str, Callable[[], None]] = {
+        "Merchants": lambda: _render_merchants(ctx),
+        "Income": lambda: _render_income(ctx),
+        "Cash flow by month": lambda: _render_cash_flow(ctx),
+        "Unusual entries": lambda: _render_unusual(ctx),
+        "Changes by category": lambda: _render_category_drift(
+            _cached_snapshot(db_path, ctx.start_date, ctx.end_date)
+        ),
+        "Financial health score": lambda: _render_health(ctx),
+        "Plans and budgets": lambda: _render_plans(ctx),
+        "Financial brief": lambda: render_financial_brief(brief, heading=False),
+        "Evidence": lambda: _render_evidence(ctx),
+    }
+    with st.container(key="section_rows", gap=None):
+        counted = rows.row(st, "counted", "What is counted")
+        rows.sentences(
+            counted,
+            f"{rows.COUNTED_COST} Adjusted income leaves those credits out. "
+            "Adjusted net is income less cost.",
+            rows.COUNTED_CURRENCY,
         )
-
-    _render_status_strip(ctx, snapshot)
-    _render_evidence_status(ctx)
-    _render_planning_readiness(readiness)
-    _render_planning_status(ctx)
-
-    st.divider()
-
-    spending = _cached_true_cost_by_category(db_path_str, ctx.start_date, ctx.end_date)
-    hierarchy = build_hierarchical_spending(spending, ctx.category_config)
-    parent_totals = sorted(
-        hierarchy["parent_totals"].items(), key=lambda item: item[1], reverse=True
+        rows.opener(counted, "overview_more", rows.HOW)
+        period = answer.period_name(ctx.start_date, ctx.end_date)
+        more = rows.row(st, "more", f"More on {period}")
+        rows.openers(more, "overview_more", list(sections))
+    rows.opened_section(
+        st,
+        "overview_more",
+        sections | {rows.HOW: lambda: _render_how(ctx)},
     )
-    merchants = _cached_spending_by_merchant(db_path_str, ctx.start_date, ctx.end_date, top_n=10)
-    income_sources = _cached_income_sources(db_path_str, ctx.start_date, ctx.end_date, top_n=8)
 
-    col1, col2 = st.columns(2, gap="large")
-    with col1:
-        st.subheader("Top Categories")
-        if parent_totals:
-            labels = [item[0] for item in parent_totals[:8]]
-            values = [float(item[1]) for item in parent_totals[:8]]
-            st.plotly_chart(bar_chart(labels, values, orientation="h"), width="stretch")
-        else:
-            st.info("No spending found for this period.")
-
-    with col2:
-        st.subheader("Top Merchants")
-        if merchants:
-            labels = list(merchants.keys())[:10]
-            values = [float(value) for value in merchants.values()][:10]
-            st.plotly_chart(bar_chart(labels, values, orientation="h"), width="stretch")
-        else:
-            st.info("No merchant spending found for this period.")
-
-    col3, col4 = st.columns(2, gap="large")
-    with col3:
-        st.subheader("Cashflow Trend")
-        with st.spinner("Building cashflow trend…"):
-            cashflow = _monthly_cashflow(db_path_str, ctx.start_date, ctx.end_date)
-        if not cashflow.empty:
-            st.plotly_chart(_cashflow_chart(cashflow), width="stretch")
-        else:
-            st.info("Not enough monthly cashflow data for the selected range.")
-
-    with col4:
-        st.subheader("Income Sources")
-        if income_sources:
-            income_df = pd.DataFrame(
-                {
-                    "Source": list(income_sources.keys()),
-                    "Amount": [format_currency_precise(value) for value in income_sources.values()],
-                }
+    income, net = kpis["income"], kpis["net"]
+    savings_rate = (net / income * 100) if income else Decimal("0")
+    withheld = bool(settlement.missing)
+    with st.container(key="section_facts", gap=None):
+        st.html(
+            answer.facts(
+                ("Entries", f"{kpis['transaction_count']:,}"),
+                ("Data through", answer.day(ctx.latest)),
+                ("Refunded or paid back", answer.amount(kpis["offsets"])),
+                ("Savings rate", "No total" if withheld else f"{float(savings_rate):.1f}%"),
             )
-            st.dataframe(income_df, width="stretch", hide_index=True, height=260)
-        else:
-            st.info("No income transactions found for this period.")
-
-        # Reuse anomalies already computed inside snapshot_for_period/_compute_payload
-        # (payload['anomalies'] = list of dicts with keys: txn_id, date, merchant,
-        # category, amount).  This avoids a redundant second detect_anomalies call.
-        snapshot_payload = snapshot.get("payload") or {}
-        anomalies = list(snapshot_payload.get("anomalies") or [])
-        st.subheader("Unusual Activity")
-        if anomalies:
-            anomaly_df = pd.DataFrame(
-                [
-                    {
-                        "Date": date.fromisoformat(item["date"]),
-                        "Merchant": item.get("merchant") or "-",
-                        "Category": item.get("category"),
-                        "Amount": float(item["amount"]),
-                    }
-                    for item in anomalies[:8]
-                ]
-            )
-            st.dataframe(
-                anomaly_df,
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Date": st.column_config.DateColumn("Date", format="YYYY-MM-DD"),
-                    "Amount": st.column_config.NumberColumn("Amount", format=CURRENCY_FORMAT),
-                },
-                height=260,
-            )
-        else:
-            st.caption("No unusual transactions detected for this period.")
-
-    _render_reporting_signals(snapshot)
+        )

@@ -119,11 +119,27 @@ incomplete coverage remain disclosed limitations, not zero-valued facts.
 
 ## Dashboard
 
-The sidebar groups Import Center, Review Queue, and Transactions for work;
-Overview, Categories, Accounts, and historical Investments for reporting;
-Budgets / Goals and Insights for planning; and Rules / Settings plus Admin / Data
-for local configuration and maintenance. An empty database opens Import Center;
-a missing database offers **Create ledger** without requiring a CSV rebuild.
+Six words hold the thirteen pages: Overview; Statements (Import Center, Review
+Queue); Spending (Categories, Transactions); Accounts (Accounts, historical
+Investments); Planning (Insights, Budgets / Goals, Plan versus actual, Proposals);
+and Settings (Rules / Settings, Admin / Data). A word opens its first page, and the
+line under it names the others. [`shell.py`](../../src/ledger/ui/shell.py) owns the
+menu, the place of the period on each page, and the database field at the foot.
+An empty database opens Import Center; a missing database offers **Create ledger**
+without requiring a CSV rebuild.
+
+Overview and Categories open on their answer. It is black and semibold only when
+[`settlement.py`](../../src/ledger/reporting/settlement.py) finds nothing that can
+still change the period: no undecided review group with entries in it, no month that
+an account's own cadence expected without a statement, and statement records for
+every account with entries. Otherwise the amount stands without emphasis and says
+what is open, and a missing statement leaves no total. That judgment withholds
+emphasis. It asserts neither real-world completeness nor that a statement was issued.
+
+The typeface, its licence and the stylesheet are text in `src/ledger/ui/`, because
+the published source holds no other kind of asset and the page fetches nothing.
+[`style.py`](../../src/ledger/ui/style.py) reaches Streamlit's widgets by test id and
+its containers by key, so check every page in a browser after a Streamlit upgrade.
 
 Pages delegate calculations and mutations to shared services. Financial brief links
 retain their exact period and evidence, explanations reconcile to displayed totals,
