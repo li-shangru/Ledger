@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from html import escape
 from typing import Any
@@ -18,6 +19,20 @@ COUNTED_CURRENCY = "Canadian dollars only. Transfers between your accounts aren\
 HOW = "How each amount is worked out"
 
 
+# Every ASCII punctuation mark can carry meaning in the Markdown of a Streamlit label:
+# emphasis, links, math between dollar signs, and :color[text] or :material/icon:.
+_MARKS = re.compile(r"([!-/:-@\[-`{-~])")
+# Streamlit also turns typed arrows and :streamlit: into signs after the escapes are
+# gone. A word joiner, which shows nothing, keeps the pair apart.
+_TYPED_SIGNS = re.compile(r"(?<=[-<>~])(?=[-=>])|(?<=:)(?=streamlit:)")
+
+
+def as_text(value: str) -> str:
+    """A name from the ledger, for a Streamlit label that would read it as Markdown."""
+    parted = _TYPED_SIGNS.sub("\u2060", " ".join(value.split()))
+    return _MARKS.sub(r"\\\1", parted)
+
+
 def sentences(place: Any, *texts: str) -> None:
     for text in texts:
         place.html(f"<p>{escape(text)}</p>")
@@ -32,14 +47,28 @@ def row(place: Any, key: str, label: str) -> DeltaGenerator:
 
 def link_to(place: Any, path: str, label: str, context: BriefContext | None = None) -> bool:
     """Link to another page when the dashboard's shell is running. The context stays
-    in the session; only its one-shot token reaches the address."""
+    in the session; only its one-shot token reaches the address. ``label`` is plain text."""
     page = st.session_state.get("ledger_pages", {}).get(path)
     if page is None:
         return False
     place.page_link(
-        page, label=label, query_params=register_brief_link(context) if context else None
+        page, label=as_text(label), query_params=register_brief_link(context) if context else None
     )
     return True
+
+
+# Doubts that another statement, or an older one, could end today.
+_MORE_STATEMENTS = frozenset(
+    {
+        "no_records",
+        "before_first",
+        "dormant",
+        "irregular",
+        "short_history",
+        "uncovered",
+        "month_only",
+    }
+)
 
 
 def settling_action(place: Any, settlement: PeriodSettlement) -> None:
@@ -50,7 +79,7 @@ def settling_action(place: Any, settlement: PeriodSettlement) -> None:
         link_to(action, "import-center", "Import a statement")
     elif groups:
         link_to(action, "review", f"Review the {groups} groups" if groups > 1 else "Review it")
-    elif settlement.unverified in ("no_records", "short_history"):
+    elif settlement.unverified in _MORE_STATEMENTS:
         link_to(action, "import-center", "Add statements")
 
 
@@ -88,6 +117,7 @@ def opened_section(place: Any, state: str, sections: Mapping[str, Callable[[], N
 
 
 __all__ = [
+    "as_text",
     "COUNTED_COST",
     "COUNTED_CURRENCY",
     "HOW",

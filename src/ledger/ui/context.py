@@ -28,7 +28,7 @@ from ledger.storage.snapshots import (
     database_target_lock,
     recover_database_journal,
 )
-from ledger.ui.answer import dates
+from ledger.ui.answer import dates, period_text
 from ledger.ui.cache import cache_database_read
 from ledger.ui.navigation import consume_brief_navigation
 from ledger.ui.shell import Frame, frame, say_instead
@@ -352,8 +352,12 @@ def render_period_controls(
     latest: date,
     *,
     requested_period: tuple[date, date] | None = None,
+    named: bool = False,
 ) -> tuple[date, date, str]:
-    """Draw the period in ``place``, or only resolve it for a page that shows none."""
+    """Draw the period in ``place``, or only resolve it for a page that shows none.
+
+    ``named`` says under the field what a relative choice stands for, on the pages
+    whose title doesn't."""
     period_map = {
         "This Month": "this_month",
         "Last Month": "last_month",
@@ -417,6 +421,10 @@ def render_period_controls(
             start_date, end_date = earliest, latest
     else:
         start_date, end_date = resolve_preset_period(period_map[preset], earliest, latest)
+
+    if place is not None and named and preset != "Custom Range":
+        # A relative choice follows the data, so This Month may be a month long past.
+        place.html(f'<p class="note stands-for">{escape(period_text(start_date, end_date))}</p>')
 
     return start_date, end_date, format_period_label(start_date, end_date)
 
@@ -541,6 +549,7 @@ def build_app_context(current: Frame | None = None, *, dated: bool = True) -> Ap
         earliest,
         latest,
         requested_period=(navigation.start_date, navigation.end_date) if navigation else None,
+        named=current.answer is not current.page,
     )
 
     review_source = get_review_source(db_path)

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -38,8 +38,8 @@ from ledger.ui.context import AppContext
 from ledger.ui.financial_brief import render_financial_brief
 from ledger.ui.metric_explanations import render_metric_explanations
 from ledger.ui.navigation import BriefContext
+from ledger.utils.dates import month_end, year_month
 from ledger.utils.dates import next_month_start as _next_month_start
-from ledger.utils.dates import year_month
 
 # ---------------------------------------------------------------------------
 # Cached read-only helpers
@@ -642,49 +642,71 @@ def _render_evidence_status(ctx: AppContext) -> None:
     status_grid(_evidence_status_items(evidence))
 
 
-def _movement(
-    brief: dict[str, Any], start: date, end: date
-) -> tuple[str, str, BriefContext | None] | None:
-    """The brief's largest category movement as one sentence, with where to look."""
-    for observation in brief.get("observations") or []:
-        if observation.get("title") != "Largest category movement":
-            continue
-        direction = {"higher": "more", "lower": "less"}.get(str(observation.get("direction")))
-        category, moved = observation.get("subject"), observation.get("amount")
-        comparison = brief.get("comparison") or {}
-        if not category or direction is None or moved is None or not comparison.get("days"):
+def _month_before(ctx: AppContext) -> tuple[date, date] | None:
+    """The month to compare this one with, when both are shown to be whole.
+
+    Rent on the 1st would read as a change if a 30-day month were set against the 30
+    days before it. So only a whole calendar month has an answer here. The last entry
+    may end the period early: statements that cover the rest of the month show that
+    nothing came after it. A part of a month is left alone, because its statements
+    are not all here and a bill that moved a few days would read as a change.
+    """
+    first, last = ctx.start_date, month_end(ctx.start_date)
+    if first.day != 1 or ctx.end_date not in (last, min(last, ctx.latest)):
+        return None
+    before = first - timedelta(days=1)
+    for start, end in ((first, last), (before.replace(day=1), before)):
+        judged = period_settlement(ctx.db_path, start, end, review_db=ctx.review_db)
+        if judged.missing or judged.unverified:
             return None
-        began = date.fromisoformat(comparison["start"])
-        ended = date.fromisoformat(comparison["end"])
-        before = answer.dates(began, ended, year=began.year != end.year)
-        exact = answer.amount(abs(Decimal(str(moved))), symbol="$")
-        sentence = (
-            f"{category} cost {exact} {direction} than in the "
-            f"{comparison['days']}{answer.NBSP}days before, {before}."
-        )
-        return (
-            sentence,
-            str(category),
-            BriefContext("categories", start, end, "category", str(category), ()),
-        )
-    return None
+    return before.replace(day=1), before
+
+
+def _movement(ctx: AppContext) -> tuple[str, str, BriefContext] | None:
+    """The category that moved most against the month before, with where to look."""
+    before = _month_before(ctx)
+    if before is None:
+        return None
+    now = _cached_true_cost_by_category(str(ctx.db_path), ctx.start_date, ctx.end_date)
+    then = _cached_true_cost_by_category(str(ctx.db_path), *before)
+    moved = {
+        name: now.get(name, Decimal(0)) - then.get(name, Decimal(0))
+        for name in set(now) | set(then)
+    }
+    if not any(moved.values()):
+        return None
+    category = max(moved, key=lambda name: (abs(moved[name]), name))
+    direction = "more" if moved[category] > 0 else "less"
+    month = answer.month_name(year_month(before[0]))
+    if before[0].year == ctx.start_date.year:
+        month = month.removesuffix(f" {before[0].year}")
+    exact = answer.amount(abs(moved[category]), symbol="$")
+    context = BriefContext("categories", ctx.start_date, ctx.end_date, "category", category, ())
+    return f"{category} cost {exact} {direction} than in {month}.", category, context
 
 
 def _render_band(
     ctx: AppContext, frame: shell.Frame, kpis: dict, settlement: PeriodSettlement
 ) -> None:
-    working = [(kpis["income"], "Adjusted income"), (-kpis["expenses"], "True cost")]
     missing = bool(settlement.missing)
+    part = ", incomplete" if missing else ""
+    working: list[tuple[Decimal | None, str]] = [
+        (kpis["income"], f"Adjusted income{part}"),
+        (-kpis["expenses"], f"True cost{part}"),
+    ]
+    amount = None if missing else kpis["net"]
     dates = answer.dates(ctx.start_date, ctx.end_date)
     if missing:
-        says = answer.missing_sentence(settlement)
+        says = answer.missing_sentence(settlement, ctx.end_date)
+    elif settlement.unverified == "no_entries":
+        working, amount, says = [], None, answer.NO_ENTRIES
     else:
         name = "Adjusted net" if settlement.settled else "Adjusted net so far"
         says = rows.settled_words(settlement, f"{name}, {dates}")
     frame.answer.html(
         answer.band(
             working,
-            answer=None if missing else kpis["net"],
+            answer=amount,
             says=says,
             settled=settlement.settled,
             label=f"What was left, {dates}",
@@ -703,6 +725,9 @@ def _render_where_it_went(
         if not totals:
             rows.sentences(st, "No spending found for this period.")
             return
+        if settlement.missing:
+            st.html('<p class="note">A statement is missing, so these amounts are incomplete.</p>')
+        answer.add_up((cost for _name, cost in totals), kpis["expenses"])
         with st.container(key="near_where", gap=None):
             st.html(answer.amounts_head("Category", "True cost"))
             for index, (category, cost) in enumerate(totals):
@@ -713,11 +738,6 @@ def _render_where_it_went(
                     if not rows.link_to(st, "categories", category, context):
                         rows.sentences(st, category)
                     st.html(answer.bar_and_amount(cost, totals[0][1]))
-            # A category that got back more than it cost isn't spending and has no
-            # row, yet it is part of the total. Its share is named, not hidden.
-            rest = kpis["expenses"] - sum((cost for _name, cost in totals), Decimal(0))
-            if rest:
-                st.html(answer.amounts_plain("Categories that were paid back more", rest))
             st.html(
                 answer.amounts_total(
                     "Total",
@@ -848,6 +868,14 @@ def _render_how(ctx: AppContext) -> None:
     )
 
 
+def _savings_rate(income: Decimal, net: Decimal) -> str:
+    """What was left as a share of income, which only income gives a meaning."""
+    if income <= 0:
+        return "No income"
+    rate = (net / income * 100).quantize(Decimal("0.1"))
+    return f"{answer.MINUS if rate < 0 else ''}{abs(rate):,}%"
+
+
 def render(ctx: AppContext) -> None:
     db_path = str(ctx.db_path)
     frame = shell.frame("overview")
@@ -859,7 +887,7 @@ def render(ctx: AppContext) -> None:
     _render_band(ctx, frame, kpis, settlement)
 
     brief = _cached_financial_brief(db_path, ctx.start_date, ctx.end_date)
-    movement = _movement(brief, ctx.start_date, ctx.end_date)
+    movement = _movement(ctx)
     if movement:
         sentence, category, context = movement
         changed = rows.row(st, "changed", "What changed most")
@@ -901,15 +929,19 @@ def render(ctx: AppContext) -> None:
         sections | {rows.HOW: lambda: _render_how(ctx)},
     )
 
-    income, net = kpis["income"], kpis["net"]
-    savings_rate = (net / income * 100) if income else Decimal("0")
     withheld = bool(settlement.missing)
     with st.container(key="section_facts", gap=None):
         st.html(
             answer.facts(
                 ("Entries", f"{kpis['transaction_count']:,}"),
                 ("Data through", answer.day(ctx.latest)),
-                ("Refunded or paid back", answer.amount(kpis["offsets"])),
-                ("Savings rate", "No total" if withheld else f"{float(savings_rate):.1f}%"),
+                (
+                    "Refunded or paid back",
+                    "No total" if withheld else answer.amount(kpis["offsets"]),
+                ),
+                (
+                    "Savings rate",
+                    "No total" if withheld else _savings_rate(kpis["income"], kpis["net"]),
+                ),
             )
         )

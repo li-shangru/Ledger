@@ -30,12 +30,12 @@ _SHEET = """
   --m:72px; --slot:104px; --left:calc((100% + 144px)*5/12 - 124px);
   --edge:max(41.6667%,calc(50% - 120px));
   --text:17px; --text-l:26px; --small:14px; --small-l:20px; --title:28px; --title-l:36px;
-  --gap:72px;
+  --gap:72px; --room:min(100cqi,1440px)*.5833 - 124px;
   background:var(--page); color:var(--ink);
   font-variant-numeric:lining-nums tabular-nums; font-synthesis:none;
 }
-@media (width < 1024px){.stApp{--m:40px;--slot:72px;--left:calc((100% + 80px)/2 - 76px);--edge:50%}}
-@media (width < 700px){.stApp{--m:24px;--text:19px;--text-l:29px;--small:15px;--small-l:22px;--title:24px;--title-l:31px}}
+@media (width < 1024px){.stApp{--m:40px;--slot:72px;--room:50cqi - 76px;--left:calc((100% + 80px)/2 - 76px);--edge:50%}}
+@media (width < 700px){.stApp{--m:24px;--room:100cqi - 48px;--text:19px;--text-l:29px;--small:15px;--small-l:22px;--title:24px;--title-l:31px}}
 
 /* The page: one measured column with its margins, and bands that reach both edges */
 [data-testid="stMain"]{container-type:inline-size}
@@ -106,32 +106,36 @@ _SHEET = """
 .st-key-answered{border-block:1px solid var(--line);width:100%;
   padding-inline:max(var(--m),calc((100cqi - 1440px)/2 + var(--m)));padding-block:40px;
   display:grid;grid-template-columns:var(--left) var(--slot) minmax(0,1fr);align-items:last baseline;align-content:start}
-.st-key-answered:has(.settled){background:linear-gradient(90deg,var(--page) var(--edge),var(--far) var(--edge))}
+/* One rule paints the black and names the colors that may stand on it. Without it both
+   are gone, and what they would have colored falls back to ink on the page. */
+.st-key-answered:has(.settled){--behind:var(--far);--on:var(--far-ink);--on-soft:var(--far-soft);
+  background:linear-gradient(90deg,var(--page) var(--edge),var(--behind) var(--edge))}
 .st-key-answered>[data-testid="stLayoutWrapper"]:has(>.st-key-ask){grid-area:1/1;margin-bottom:24px;min-width:0}
 :is(.st-key-answered>[data-testid="stLayoutWrapper"]:has(>.st-key-answer)),
 .st-key-answered .st-key-answer,.st-key-answered .st-key-answer>[data-testid="stElementContainer"]:has(.sum-band),
 .st-key-answered .stHtml:has(>.sum-band),.sum-band,.sum-band>.far{display:contents}
 .st-key-ask{max-width:416px}
 .st-key-choose{padding-bottom:16px}
+.stHtml .stands-for{padding-top:4px}
 .st-key-fields:has(.st-key-subject [data-testid]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .from{grid-area:2/1;display:table;justify-self:start;font-size:var(--text);line-height:var(--text-l)}
 .from li{display:table-row}.from li>*{display:table-cell}
 .from li>:first-child{text-align:end;padding-inline-end:16px;white-space:nowrap}
 .from.words li>:first-child{display:none}
-.big,.is{font-family:var(--display);font-size:calc(min(100cqi,1440px)*.0625);line-height:1.02;letter-spacing:-.02em;
+.big,.is{font-family:var(--display);font-size:min(calc(min(100cqi,1440px)*.0625),calc((var(--room))/var(--wide,5)));line-height:1.02;letter-spacing:-.02em;
   font-variant-numeric:lining-nums proportional-nums}
 .stHtml .big{grid-area:2/3;white-space:nowrap;letter-spacing:-.02em}
 .stHtml .settled :is(.big,.is),.stHtml .settled .big{font-weight:600}
-.settled .big{color:var(--far-ink)}
+.settled .big{color:var(--on,var(--ink))}
 .is{grid-area:2/2;position:relative;text-align:center;letter-spacing:0;color:var(--ink)}
-.is .half{display:block;position:absolute;inset-block:0;inset-inline-end:0;width:50%;overflow:hidden;color:var(--far-ink)}
+.is .half{display:block;position:absolute;inset-block:0;inset-inline-end:0;width:50%;overflow:hidden;color:var(--on,var(--ink))}
 .is .half>span{display:block;width:200%;margin-inline-start:-100%;text-align:center}
 .then{grid-area:3/3;margin-top:16px;max-width:640px}
 .then.level{grid-row:2;margin:0;max-width:640px}
-.settled .then .note{color:var(--far-soft)!important}
+.settled .then .note{color:var(--on-soft,var(--soft))!important}
 .then .title,.title{font-family:var(--display);font-size:var(--title);line-height:var(--title-l);letter-spacing:-.008em}
 .st-key-answer>[data-testid="stLayoutWrapper"]:has(>.st-key-act){grid-area:4/3;margin-top:24px}
-.st-key-answered:has(.settled) .st-key-act{color:var(--far-soft)}
+.st-key-answered:has(.settled) .st-key-act{color:var(--on-soft)}
 .st-key-act{align-items:start}
 .st-key-answered:not(:has(.settled)) .st-key-act [data-testid="stPageLink-NavLink"]{
   background:var(--ink)!important;padding:8px 23px;min-height:44px;border:1px solid transparent}
@@ -140,7 +144,7 @@ _SHEET = """
 .st-key-page:has(.st-key-answered){padding:0;max-width:none}
 .st-key-title_row:not(:has(h1,[data-testid="stSelectbox"])){display:none}
 .st-key-answered:has(.settled) [data-testid="stLayoutWrapper"]:has(>.st-key-act){margin-top:0}
-.st-key-answered:has(.settled) .st-key-act :is(p,button){color:var(--far-soft);font-size:var(--small);line-height:var(--small-l)}
+.st-key-answered:has(.settled) .st-key-act :is(p,button){color:var(--on-soft);font-size:var(--small);line-height:var(--small-l)}
 @media (width < 700px){
 .st-key-answered,.st-key-answered:has(.settled){display:flex;align-items:stretch;background:none;border:0;padding-block:16px 0}
 .st-key-answered>[data-testid="stLayoutWrapper"]:has(>.st-key-ask){margin-bottom:16px}
@@ -148,11 +152,11 @@ _SHEET = """
 .st-key-answered .from{align-self:flex-start}
 .st-key-fields:has(.st-key-subject [data-testid]){display:flex}
 .is{display:none}
-.stHtml .big{display:block;font-size:min(56px,16cqi)}
+.stHtml .big{display:block;font-size:min(56px,16cqi,calc((var(--room))/var(--wide,5)))}
 .sum-band>.far{display:block;margin-top:40px}
 .then,.then.level{margin-top:12px}
-.settled>.far{background:var(--far);margin:40px calc(var(--m)*-1) 0;padding:24px var(--m) 28px}
-.st-key-answered:has(.settled) [data-testid="stLayoutWrapper"]:has(>.st-key-act){background:var(--far);margin:-16px calc(var(--m)*-1) 0;width:calc(100% + 2*var(--m));max-width:none;padding:0 var(--m) 28px}
+.settled>.far{background:var(--behind,none);margin:40px calc(var(--m)*-1) 0;padding:24px var(--m) 28px}
+.st-key-answered:has(.settled) [data-testid="stLayoutWrapper"]:has(>.st-key-act){background:var(--behind);margin:-16px calc(var(--m)*-1) 0;width:calc(100% + 2*var(--m));max-width:none;padding:0 var(--m) 28px}
 }
 
 /* Rows: a hairline, a name on the left and what is said about it on the right */
@@ -179,18 +183,19 @@ _SHEET = """
 .table-head{padding-bottom:7px;font-size:var(--small);line-height:var(--small-l);color:var(--soft)}
 .table-foot{border-top:1px solid var(--ink);padding:8px 0 7px}
 .table-foot.thin{border-top-color:var(--line)}
+.table-head.plain+.table-foot{border-top-color:var(--ink)}
 .st-key-near_where,.st-key-near_months{padding-top:40px}
 .stHtml :is(.table-foot b){font-weight:600}
 [class*="st-key-amount_"]>:first-child{grid-column:1}
 [class*="st-key-amount_"]>:last-child,[class*="st-key-amount_"] .stHtml,.bar-row{display:contents}
-.track{grid-column:3;padding-inline-end:24px}.table-head:not(.spans)>:nth-child(2){grid-column:3}
+.track{grid-column:3;padding-inline-end:24px}.table-head:not(.spans,.plain)>:nth-child(2){grid-column:3}
 .n{text-align:end;white-space:nowrap}
 :is(.bar-row,.table-head,.table-foot)>.n{grid-column:4}
 .bar{display:block;height:14px;min-width:2px;background:var(--ink);forced-color-adjust:none}
 @media (width < 700px){
 [class*="st-key-amount_"]{grid-template-columns:minmax(0,1fr) auto;padding-bottom:12px;column-gap:16px}
 .table-head:not(.spans),.table-foot:not(.spans){grid-template-columns:minmax(0,1fr) auto}
-.table-head:not(.spans)>:nth-child(2){display:none}
+.table-head:not(.spans,.plain)>:nth-child(2){display:none}
 .track{grid-area:2/1/3/3;padding:6px 0 0}.bar{height:12px}
 :is(.bar-row,.table-head:not(.spans),.table-foot:not(.spans))>.n{grid-column:2}}
 
@@ -203,22 +208,33 @@ _SHEET = """
 .under{grid-column:1/-1;width:calc((100% + 144px)*5/12 - 84px);padding-top:6px}.under .bar{height:12px}
 .cells .h{display:none}
 .table-head.spans .n{white-space:normal}
+/* Amounts too wide to stand side by side keep the right column, one under another */
+.st-key-near_months:has(.widest) .table-head.spans{display:none}
+.st-key-near_months:has(.widest) .cells{display:block}
+.st-key-near_months:has(.widest) .cells>*{display:flex;justify-content:space-between}
+.st-key-near_months:has(.widest) .cells .h{display:inline;color:var(--soft)}
+@container (width < 1420px){
+.st-key-near_months:has(.wide) .table-head.spans{display:none}
+.st-key-near_months:has(.wide) .cells{display:block}
+.st-key-near_months:has(.wide) .cells>*{display:flex;justify-content:space-between}
+.st-key-near_months:has(.wide) .cells .h{display:inline;color:var(--soft)}}
+@container (width < 1024px){.cells{column-gap:16px;margin-inline-start:calc(var(--slot)*-1)}}
 @container (width < 1100px){
 .st-key-near_months:has(.many) .table-head.spans{display:none}
 .st-key-near_months:has(.many) [class*="st-key-months_"],.st-key-near_months:has(.many) .table-foot.spans{display:block;padding-block:12px}
-.st-key-near_months:has(.many) [class*="st-key-months_"]>:last-child{display:block}
-.st-key-near_months:has(.many) .cells{display:block}
+.st-key-near_months:has(.many) [class*="st-key-months_"]>:last-child{display:flex;flex-direction:column}
+.st-key-near_months:has(.many) .cells{display:block;margin:0}
 .st-key-near_months:has(.many) .cells>*{display:flex;justify-content:space-between}
 .st-key-near_months:has(.many) .cells .h{display:inline;color:var(--soft)}
-.st-key-near_months:has(.many) .under{width:auto;padding-block:6px 8px}}
+.st-key-near_months:has(.many) .under{width:auto;padding-block:6px 8px;order:-1}}
 @container (width < 672px){
 .st-key-near_months .table-head.spans{display:none}
 .st-key-near_months [class*="st-key-months_"],.st-key-near_months .table-foot.spans{display:block;padding-block:12px}
-.st-key-near_months [class*="st-key-months_"]>:last-child{display:block}
-.st-key-near_months .cells{display:block}
+.st-key-near_months [class*="st-key-months_"]>:last-child{display:flex;flex-direction:column}
+.st-key-near_months .cells{display:block;margin:0}
 .st-key-near_months .cells>*{display:flex;justify-content:space-between}
 .st-key-near_months .cells .h{display:inline;color:var(--soft)}
-.st-key-near_months .under{width:auto;padding-block:6px 8px}}
+.st-key-near_months .under{width:auto;padding-block:6px 8px;order:-1}}
 
 /* Facts nobody decides by: small, side by side */
 .stHtml .facts{display:grid;--c:calc((var(--left) + var(--slot))/2 - 40px);grid-template-columns:var(--c) var(--c) minmax(0,1fr) minmax(0,1fr);

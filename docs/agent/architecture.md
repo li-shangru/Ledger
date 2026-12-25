@@ -130,11 +130,23 @@ without requiring a CSV rebuild.
 
 Overview and Categories open on their answer. It is black and semibold only when
 [`settlement.py`](../../src/ledger/reporting/settlement.py) finds nothing that can
-still change the period: no undecided review group with entries in it, no month that
-an account's own cadence expected without a statement, and statement records for
-every account with entries. Otherwise the amount stands without emphasis and says
-what is open, and a missing statement leaves no total. That judgment withholds
-emphasis. It asserts neither real-world completeness nor that a statement was issued.
+still change the period: it has entries, no undecided review group touches it, and for
+every account that matters the imported statements are shown to cover each of its days.
+Printed statement dates show those days. A month label alone shows its month only once
+the next statement is here too, because it doesn't say on which day the statement ends.
+An account with entries but no statement, a period before an account's first statement,
+long silence, an irregular rhythm and a statement still in its delivery grace are all
+doubts: the amount stands without emphasis, with one sentence that says why. Only a
+closure the owner recorded lets an account expect nothing. A statement its account's own
+cadence expected and that isn't here leaves no total, and what is still shown of the
+period is marked incomplete. That judgment withholds emphasis. It asserts neither
+real-world completeness nor that a statement was issued.
+
+A parent category's own entries count toward it on both pages, and the parts of an
+answer must add up to it before it is drawn. "What changed most" compares one whole
+calendar month with the one before and only when statements cover both; other periods
+leave it out. A name from the ledger goes into a Streamlit label through
+[`rows.as_text`](../../src/ledger/ui/rows.py), because labels are read as Markdown.
 
 The typeface, its licence and the stylesheet are text in `src/ledger/ui/`, because
 the published source holds no other kind of asset and the page fetches nothing.

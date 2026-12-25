@@ -7,14 +7,15 @@ Decimal until they are written, to the cent.
 from __future__ import annotations
 
 import calendar
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from html import escape
+from typing import Literal
 
-from ledger.reporting.settlement import PeriodSettlement
-from ledger.utils.dates import next_month_start
+from ledger.reporting.settlement import PeriodSettlement, Unverified
+from ledger.utils.dates import month_end, next_month_start
 
 NBSP = "\u00a0"
 MINUS = "\u2212"
@@ -39,6 +40,17 @@ class Span:
         return found
 
 
+Unit = Literal["month", "quarter", "year"]
+
+
+@dataclass(frozen=True)
+class Split:
+    """A period cut into the parts a table can show, and what one part is."""
+
+    unit: Unit
+    spans: tuple[Span, ...]
+
+
 def amount(value: Decimal, *, symbol: str = "") -> str:
     """``-1234.5`` as a typographic minus and ``1,234.50``. The sign stands before the currency."""
     cents = value.quantize(Decimal("0.01"))
@@ -61,6 +73,16 @@ def dates(start: date, end: date, *, year: bool = True) -> str:
     return f"{day(start, year=start.year != end.year)} to {day(end)}"
 
 
+def period_text(start: date, end: date) -> str:
+    """What a relative choice like This Month stands for: whole months by name, or the dates."""
+    if start.day != 1 or end != month_end(end):
+        return dates(start, end)
+    first, last = calendar.month_name[start.month], calendar.month_name[end.month]
+    if (start.year, start.month) == (end.year, end.month):
+        return f"{last} {end.year}"
+    return f"{first if start.year == end.year else f'{first} {start.year}'} to {last} {end.year}"
+
+
 def period_name(start: date, end: date) -> str:
     """The period in a word or two, for a label that sits near its exact dates."""
     if (start.year, start.month) == (end.year, end.month):
@@ -73,7 +95,7 @@ def month_name(period: str) -> str:
     return f"{calendar.month_name[int(month)]} {year}"
 
 
-def _months(start: date, end: date) -> list[Span]:
+def month_spans(start: date, end: date) -> list[Span]:
     spans = []
     several_years = start.year != end.year
     first = start
@@ -83,34 +105,57 @@ def _months(start: date, end: date) -> list[Span]:
         name = calendar.month_name[first.month]
         if not whole:
             name = f"{name} {first.day} to {last.day}" if first != last else f"{name} {first.day}"
-        spans.append(Span(f"{name}, {first.year}" if several_years else name, first, last))
+        if several_years:
+            name = f"{name} {first.year}" if whole else f"{name}, {first.year}"
+        spans.append(Span(name, first, last))
         first = last + timedelta(days=1)
     return spans
 
 
-def split_period(start: date, end: date) -> list[Span]:
+def split_period(start: date, end: date) -> Split:
     """Months while they fit side by side, then quarters, then years."""
-    months = _months(start, end)
+    months = month_spans(start, end)
     if len(months) <= MAX_COLUMNS:
-        return months
-    for size, name in ((3, "quarter"), (12, "year")):
+        return Split("month", tuple(months))
+    units: tuple[tuple[int, Unit], ...] = ((3, "quarter"), (12, "year"))
+    for size, unit in units:
         groups: dict[tuple[int, int], list[Span]] = {}
         for span in months:
             groups.setdefault((span.start.year, (span.start.month - 1) // size), []).append(span)
-        if len(groups) <= MAX_COLUMNS or name == "year":
+        if len(groups) <= MAX_COLUMNS or unit == "year":
             break
     several_years = start.year != end.year
     spans = []
     for (year, _index), members in groups.items():
         first, last = members[0].start, members[-1].end
-        if name == "year":
+        if unit == "year":
             label = str(year)
         else:
             label = f"{calendar.month_abbr[first.month]} to {calendar.month_abbr[last.month]}"
             label = label if first.month != last.month else calendar.month_name[first.month]
             label = f"{label} {year}" if several_years else label
         spans.append(Span(label, first, last))
-    return spans
+    return Split(unit, tuple(spans))
+
+
+NO_ENTRIES = "No entries in this period."
+# One sentence for each reason the statements can't be shown to cover a period.
+_UNVERIFIED: dict[Unverified, str] = {
+    "review_unreadable": "Ledger can\u2019t read the review queue of this database.",
+    "no_records": "one account has no statement on record, so a missing one can\u2019t be ruled out.",
+    "running": "the last month isn\u2019t over, and its statements are still to come.",
+    "before_first": "this period starts before the first statement of one account.",
+    "dormant": "one account has had no statement for a long time, and isn\u2019t recorded as closed.",
+    "irregular": "one account\u2019s statements keep no steady rhythm, so a gap can\u2019t be judged.",
+    "short_history": "one account has too few statements to tell if a later one is missing.",
+    "uncovered": "one account has days in this period that no statement covers.",
+    "in_delivery": "one account\u2019s statement may still be on its way.",
+    "next_statement": "some of these days belong on one account\u2019s next statement.",
+    "month_only": (
+        "one account\u2019s statements are known by month only, "
+        "so the last one may end before this period does."
+    ),
+}
 
 
 def open_reason(settlement: PeriodSettlement) -> str | None:
@@ -119,40 +164,54 @@ def open_reason(settlement: PeriodSettlement) -> str | None:
     if groups:
         noun, verb = ("group", "waits") if groups == 1 else ("groups", "wait")
         return f"Not settled: {groups}{NBSP}{noun} of entries {verb} for your review, and can change it."
-    if settlement.unverified == "review_unreadable":
-        return "Not settled: Ledger can\u2019t read the review queue of this database."
-    if settlement.unverified == "no_records":
-        return (
-            "Not settled: some of these entries have no statement on record, "
-            "so a missing one can\u2019t be ruled out."
-        )
-    if settlement.unverified == "running":
-        return "Not settled: the last month isn\u2019t over, and its statements are still to come."
-    if settlement.unverified == "short_history":
-        return "Not settled: one account has too few statements to tell if a later one is missing."
-    return None
+    if settlement.unverified is None:
+        return None
+    if settlement.unverified == "no_entries":
+        return NO_ENTRIES
+    return f"Not settled: {_UNVERIFIED[settlement.unverified]}"
+
+
+_NO_NAME = "one account"
 
 
 def _institution(name: str) -> str:
     """Statements are filed under lower-case names. ``rbc`` reads as RBC, ``harbour`` as Harbour."""
     if not name:
-        return "one account"
+        return _NO_NAME
     if not name.islower():
         return name
     return name.upper() if len(name) <= 4 else name.replace("_", " ").title()
 
 
-def missing_sentence(settlement: PeriodSettlement) -> str:
-    """Name the account and month Ledger holds no statement for."""
-    periods = sorted({gap.period for gap in settlement.missing})
-    names = sorted({_institution(gap.institution) for gap in settlement.missing})
-    if len(periods) == 1 and len(names) == 1:
-        return f"Ledger has no {month_name(periods[0])} statement for {names[0]}. No total."
-    if len(names) == 1:
-        return (
-            f"Ledger has no statement for {names[0]} in {len(periods)} of these months. No total."
-        )
-    return f"Ledger has no statement for {len(names)} accounts in this period. No total."
+def missing_sentence(settlement: PeriodSettlement, end: date) -> str:
+    """Name the account and month Ledger holds no statement for, or count them."""
+    gaps = settlement.missing
+    accounts = {gap.account_slug for gap in gaps}
+    names = {_institution(gap.institution) for gap in gaps}
+    name = names.pop() if len(names) == 1 else ""
+    if len(gaps) == 1:
+        # A card's statement for the month after can hold this period's last days.
+        later = gaps[0].period > f"{end:%Y-%m}"
+        why = ", and it holds the end of this period" if later else ""
+        return f"Ledger has no {month_name(gaps[0].period)} statement for {name}{why}. No total."
+    if len(accounts) == 1:
+        return f"Ledger is missing {len(gaps)} statements for {name}. No total."
+    where = f" at {name}" if name and name != _NO_NAME else ""
+    return (
+        f"Ledger is missing statements for {len(accounts)} accounts{where} "
+        "in this period. No total."
+    )
+
+
+def add_up(parts: Iterable[Decimal], total: Decimal) -> None:
+    """Refuse to draw parts that don't make the total they stand beside.
+
+    A refund is matched to the entries it pays back and never exceeds one, so no
+    category and no month can cost less than nothing and be left out of a sum.
+    """
+    cent = Decimal("0.01")
+    if sum(parts, Decimal(0)).quantize(cent) != total.quantize(cent):
+        raise ValueError("The parts of this answer do not add up to its total.")
 
 
 def _working(rows: Sequence[tuple[Decimal | None, str]]) -> str:
@@ -160,6 +219,11 @@ def _working(rows: Sequence[tuple[Decimal | None, str]]) -> str:
         f"<li><span>{'' if value is None else amount(value)}</span><span>{escape(label)}</span></li>"
         for value, label in rows
     )
+
+
+def _ems(text: str) -> float:
+    """About how wide an amount is set, in ems: its marks take half the room of a digit."""
+    return sum(0.28 if character in ",." else 0.56 for character in text)
 
 
 def band(
@@ -176,9 +240,13 @@ def band(
     Without an answer the sentence takes its place.
     """
     working = f'<ul class="from">{_working(rows)}</ul>'
+    room = ""
     if answer is None:
         right = f'<div class="then level"><p class="title">{escape(says)}</p></div>'
     else:
+        add_up((value for value, _label in rows if value is not None), answer)
+        figure = amount(answer, symbol="$")
+        room = f' style="--wide:{_ems(figure):.2f}"'
         tag = "p" if not settled else 'p class="note"'
         right = (
             (
@@ -187,12 +255,12 @@ def band(
                 if settled
                 else ""
             )
-            + f'<p class="big">{amount(answer, symbol="$")}</p>'
+            + f'<p class="big">{figure}</p>'
             + f'<div class="then"><{tag}>{escape(says)}</p></div>'
         )
     state = "settled" if settled and answer is not None else "open"
     return (
-        f'<section class="sum-band {state}" aria-label="{escape(label, quote=True)}">'
+        f'<section class="sum-band {state}" aria-label="{escape(label, quote=True)}"{room}>'
         f'{working}<div class="far">{right}</div></section>'
     )
 
@@ -216,10 +284,17 @@ def amounts_head(name: str, value: str) -> str:
     )
 
 
-def amounts_plain(name: str, value: Decimal) -> str:
+def plain_head(name: str, value: str) -> str:
+    return (
+        f'<div class="table-head plain"><span>{escape(name)}</span>'
+        f'<span class="n">{escape(value)}</span></div>'
+    )
+
+
+def amounts_plain(name: str, value: str) -> str:
     return (
         f'<div class="table-foot thin"><span>{escape(name)}</span>'
-        f'<span class="n">{amount(value)}</span></div>'
+        f'<span class="n">{escape(value)}</span></div>'
     )
 
 
@@ -252,8 +327,25 @@ class Months:
         return words.get(len(self.spans), "Total")
 
     @staticmethod
-    def _open(columns: int) -> str:
-        return f'<div class="cells{" many" if columns > 4 else ""}" style="--n:{columns}">'
+    def _open(labels: Sequence[str], texts: Sequence[str]) -> str:
+        """Columns side by side while the widest amount has room, else one under another.
+
+        The widths are pixels at the page's text size, and the classes name how much
+        room the row needs. The stylesheet knows how much there is.
+        """
+        columns = len(labels)
+        words = [word for label in labels for word in label.split()]
+        widest = max(
+            [_ems(text) * 18.5 for text in texts if text[-1:].isdigit()]
+            + [len(word) * 7.5 for word in words]
+        )
+        room = columns * widest + (columns - 1) * 24
+        size = " many" if columns > 4 or columns * widest + (columns - 1) * 16 > 346 else ""
+        if room > 515:
+            size = " many wide"
+        if room > 700:
+            size = " many wide widest"
+        return f'<div class="cells{size}" style="--n:{columns}">'
 
     def _labels(self) -> list[str]:
         return [
@@ -261,15 +353,16 @@ class Months:
             for span, state in zip(self.spans, self.states, strict=True)
         ]
 
-    def _cells(self, texts: Sequence[str]) -> str:
+    def _cells(self, texts: Sequence[str], *, strong: bool = False) -> str:
         labels = self._labels()
         if len(labels) > 1:
             labels.append(self.last)
+        cells = [*texts[:-1], f"<b>{texts[-1]}</b>" if strong else texts[-1]]
         return (
-            self._open(len(labels))
+            self._open(labels, texts)
             + "".join(
-                f'<span class="n"><span class="h">{escape(label)}</span> {text}</span>'
-                for label, text in zip(labels, texts, strict=True)
+                f'<span class="n"><span class="h">{escape(label)}</span> {cell}</span>'
+                for label, cell in zip(labels, cells, strict=True)
             )
             + "</div>"
         )
@@ -281,7 +374,7 @@ class Months:
         cells = "".join(f'<span class="n">{escape(label)}</span>' for label in labels)
         return (
             '<div class="table-head spans"><span>Category</span>'
-            f"{self._open(len(labels))}{cells}</div></div>"
+            f"{self._open(labels, ())}{cells}</div></div>"
         )
 
     def amounts(self, values: Sequence[Decimal], total: Decimal, *, strong: bool = False) -> str:
@@ -291,9 +384,7 @@ class Months:
         ]
         if len(texts) > 1:
             texts.append(amount(total) if self.whole else "No total")
-        if strong and self.settled and self.whole:
-            texts[-1] = f"<b>{texts[-1]}</b>"
-        return self._cells(texts)
+        return self._cells(texts, strong=strong and self.settled and self.whole)
 
     def row(self, values: Sequence[Decimal], total: Decimal, largest: Decimal) -> str:
         under = f'<div class="under">{bar(total, largest)}</div>' if self.whole else ""
@@ -321,8 +412,12 @@ __all__ = [
     "MINUS",
     "MISSING",
     "NBSP",
+    "NO_ENTRIES",
     "Months",
     "Span",
+    "Split",
+    "Unit",
+    "add_up",
     "amount",
     "amounts_head",
     "amounts_plain",
@@ -334,7 +429,10 @@ __all__ = [
     "facts",
     "missing_sentence",
     "month_name",
+    "month_spans",
     "open_reason",
     "period_name",
+    "period_text",
+    "plain_head",
     "split_period",
 ]

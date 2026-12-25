@@ -68,7 +68,7 @@ def _accounts(db: Path) -> list[str]:
 
 def _cover_all(db: Path, *periods: str) -> None:
     for account in _accounts(db):
-        _cover(db, account, *periods, institution="harbour")
+        _cover(db, account, *periods, institution="harbour", closes=0)
 
 
 def test_every_page_opens_from_the_menu(db: Path) -> None:

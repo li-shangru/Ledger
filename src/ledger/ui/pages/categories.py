@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -21,7 +21,6 @@ from ledger.ui.components import (
     CURRENCY_FORMAT,
     bar_chart,
     build_hierarchical_spending,
-    format_currency,
     period_status_strip,
     render_drift_table,
     render_transaction_table,
@@ -72,11 +71,10 @@ def _spend_universe_expenses(transactions) -> list:
     ]
 
 
-def _category_members(category: str, ctx: AppContext, hierarchy: dict) -> list[str]:
-    children = hierarchy["hierarchy"].get(category, [])
-    if children:
-        return children
-    return [category]
+def _category_members(category: str, ctx: AppContext, known: Iterable[str]) -> list[str]:
+    """The categories Overview adds up under this name, the parent's own entries included."""
+    parent_of = ctx.category_config.get_category_with_parent
+    return sorted(name for name in known if (parent_of(name) or name) == category) or [category]
 
 
 @cache_database_read
@@ -111,17 +109,19 @@ def _spending_by_dow(transactions) -> pd.DataFrame:
 
 
 _ENTRIES = "Entries"
+_BY_MONTH = "Month by month"
+# Every entry of one name in one period. A cut list would add up to less than its total.
+_ALL_ENTRIES = 1_000_000
 _STATE = "categories_more"
 
 
 def _month_states(
-    spans: list[answer.Span], amounts: list[Decimal], settlement: PeriodSettlement
+    spans: Sequence[answer.Span], amounts: list[Decimal], settlement: PeriodSettlement
 ) -> tuple[str | None, ...]:
     """A word for each part of the period with a statement missing, or None."""
-    gaps = {gap.period for gap in settlement.missing}
     states: list[str | None] = []
     for span, amount in zip(spans, amounts, strict=True):
-        if not span.months() & gaps:
+        if not any(gap.start <= span.end and gap.end >= span.start for gap in settlement.missing):
             states.append(None)
         else:
             states.append(answer.INCOMPLETE if amount else answer.MISSING)
@@ -129,22 +129,16 @@ def _month_states(
 
 
 def _working(
-    spans: list[answer.Span], amounts: list[Decimal], states: tuple[str | None, ...], total: Decimal
+    spans: Sequence[answer.Span], amounts: list[Decimal], states: tuple[str | None, ...]
 ) -> list[tuple[Decimal | None, str]]:
-    """What the answer is made of: its months, and what ties them to the total."""
-    shown: list[tuple[Decimal | None, str]] = [
+    """What the answer is made of: the parts of its period."""
+    return [
         (
             None if state == answer.MISSING else amount,
             f"{span.label}: a statement is missing" if state else span.label,
         )
         for span, amount, state in zip(spans, amounts, states, strict=True)
     ]
-    # A month's cost never goes below zero, so a refund larger than its month only
-    # shows in the whole period.
-    rest = total - sum(amounts, Decimal(0))
-    if rest and not any(states):
-        shown.append((rest, "Paid back beyond a month\u2019s cost"))
-    return shown
 
 
 def _render_band(
@@ -159,7 +153,7 @@ def _render_band(
 ) -> None:
     dates = answer.dates(ctx.start_date, ctx.end_date)
     if settlement.missing:
-        says = answer.missing_sentence(settlement)
+        says = answer.missing_sentence(settlement, ctx.end_date)
     else:
         so_far = "" if settlement.settled else " so far"
         says = f"{name}{so_far}, {dates}. {counts}"
@@ -192,38 +186,93 @@ def _entries_opener(frame: shell.Frame, settlement: PeriodSettlement, count: int
         )
 
 
+def _settlement(ctx: AppContext) -> PeriodSettlement:
+    return period_settlement(ctx.db_path, ctx.start_date, ctx.end_date, review_db=ctx.review_db)
+
+
 def _select_category(category: str) -> None:
     st.session_state["selected_category"] = category
 
 
 def _render_months(
-    spans: list[answer.Span],
+    split: answer.Split,
     states: tuple[str | None, ...],
     settlement: PeriodSettlement,
     members: list[tuple[str, list[Decimal], Decimal]],
     total: tuple[str, list[Decimal], Decimal],
 ) -> None:
-    months = answer.Months(tuple(spans), states, settlement.settled)
+    several = len(split.spans) > 1
+    months = answer.Months(split.spans, states, settlement.settled)
     largest = max((whole for _name, _values, whole in members), default=Decimal(0))
+    if members:
+        for index, value in enumerate(total[1]):
+            answer.add_up((values[index] for _name, values, _whole in members), value)
+        answer.add_up((whole for _name, _values, whole in members), total[2])
     with st.container(key="months", gap=None):
-        st.html("<h2>By month</h2>" if len(spans) > 1 else "<h2>By category</h2>")
+        st.html(f"<h2>By {split.unit if several else 'category'}</h2>")
         if members and months.whole:
-            basis = f"{months.last.lower()} months" if len(spans) > 1 else "the period"
-            basis = basis if len(spans) <= 6 else "the period"
-            st.html(f'<p class="note">Bars show the total of {basis}, from 0.</p>')
+            counted = f"{months.last.lower()} {split.unit}s" if several else "the period"
+            counted = counted if months.last != "Total" else "the period"
+            st.html(f'<p class="note">Bars show the total of {counted}, from 0.</p>')
         with st.container(key="near_months", gap=None):
             st.html(months.head())
             for index, (name, values, whole) in enumerate(members):
                 with st.container(key=f"months_{index}", gap=None):
-                    st.button(
-                        name,
-                        type="tertiary",
-                        key=f"member_{index}",
-                        on_click=_select_category,
-                        args=(name,),
-                    )
+                    if name == total[0]:
+                        # The parent's own entries. The page already shows this category.
+                        rows.sentences(st, f"{name}, not sorted further")
+                    else:
+                        st.button(
+                            rows.as_text(name),
+                            type="tertiary",
+                            key=f"member_{index}",
+                            on_click=_select_category,
+                            args=(name,),
+                        )
                     st.html(months.row(values, whole, largest))
             st.html(months.foot(*total))
+
+
+def _render_every_month(
+    ctx: AppContext,
+    settlement: PeriodSettlement,
+    name: str,
+    value_name: str,
+    cost: Callable[[answer.Span], Decimal],
+    total: Decimal,
+) -> None:
+    """Each calendar month of the period on a line of its own, however many there are."""
+    spans = answer.month_spans(ctx.start_date, ctx.end_date)
+    amounts = [cost(span) for span in spans]
+    states = _month_states(spans, amounts, settlement)
+    if not any(states):
+        answer.add_up(amounts, total)
+    lines = [answer.plain_head("Month", value_name)]
+    for span, amount, state in zip(spans, amounts, states, strict=True):
+        label = f"{span.label}, incomplete" if state == answer.INCOMPLETE else span.label
+        text = answer.MISSING if state == answer.MISSING else answer.amount(amount)
+        lines.append(answer.amounts_plain(label, text))
+    lines.append(
+        answer.amounts_total(
+            name, None if settlement.missing else total, settled=settlement.settled
+        )
+    )
+    st.html("".join(lines))
+
+
+def _render_entries(transactions: list, counted: list) -> None:
+    """The entries behind the answer, then what is filed here and isn't among them."""
+    render_table(counted)
+    taken = {id(txn) for txn in counted}
+    others = [txn for txn in transactions if id(txn) not in taken]
+    if others:
+        some = "1 more entry is" if len(others) == 1 else f"{len(others):,} more entries are"
+        rows.sentences(
+            st,
+            f"{some} filed here and not among those above: money that came in, "
+            "another currency, or an entry left out of spending.",
+        )
+        render_table(others)
 
 
 def _render_merchant_table(merchants: dict[str, Decimal]) -> None:
@@ -254,12 +303,12 @@ def _render_budget(ctx: AppContext, selected: str) -> None:
     }
     budget = budget_rows.get(selected)
     if budget is None:
-        st.caption(f"No budget is set for {selected} in this period.")
+        rows.sentences(st, f"No budget is set for {selected} in this period.")
         return
     rows.sentences(
         st,
-        f"Budget {format_currency(budget['budget'])}; "
-        f"remaining {format_currency(budget['variance'])}; status {budget['status']}.",
+        f"Budget {answer.amount(budget['budget'], symbol='$')}; "
+        f"remaining {answer.amount(budget['variance'], symbol='$')}; status {budget['status']}.",
     )
     st.caption("Actual uses gross ledger.aggregate spending, not the true-cost amount above.")
 
@@ -285,8 +334,8 @@ def _render_how(ctx: AppContext) -> None:
     rows.sentences(
         st,
         "Each category\u2019s true cost is what was spent on it in the period, less the refunds and "
-        "repayments matched to those entries. A category that got back more than it cost counts "
-        "as 0. Merchants, days and the average leave refunds out: they add up what was spent.",
+        "repayments matched to those entries. The average is the amount in the answer divided by "
+        "its number of entries. Merchants and days leave refunds out: they add up what was spent.",
     )
     period_status_strip(
         start_date=ctx.start_date,
@@ -310,6 +359,7 @@ def _render_rows(
     sections: dict[str, Callable[[], None]],
     *,
     counted_as: str = rows.COUNTED_COST,
+    paid_back: str | None = None,
 ) -> None:
     """What is counted, what else there is, and the facts. The same for both views."""
     with st.container(key="section_rows", gap=None):
@@ -321,21 +371,27 @@ def _render_rows(
     entries = f"{_entries_in_period(ctx):,} in the period"
     if count is not None:
         entries = f"{entries}, {count:,} for {name}"
+    facts = [("Entries", entries), ("Data through", answer.day(ctx.latest))]
+    if paid_back is not None:
+        facts.append(("Refunded or paid back", paid_back))
     with st.container(key="section_facts", gap=None):
-        st.html(
-            answer.facts(
-                ("Entries", entries),
-                ("Data through", answer.day(ctx.latest)),
-            )
-        )
+        st.html(answer.facts(*facts))
 
 
 _CHANGES = "Changes since the period before"
 
 
-def _render_nothing(ctx: AppContext, frame: shell.Frame, says: str) -> None:
+def _render_nothing(
+    ctx: AppContext, frame: shell.Frame, settlement: PeriodSettlement, says: str
+) -> None:
     """No spending to answer with. What the period can still be asked stays in reach."""
+    if settlement.missing:
+        says = answer.missing_sentence(settlement, ctx.end_date)
+    elif settlement.unverified == "no_entries":
+        says = answer.NO_ENTRIES
     frame.answer.html(answer.band([], answer=None, says=says, settled=False, label="Categories"))
+    if settlement.missing:
+        rows.settling_action(frame.answer, settlement)
     _render_rows(ctx, "this period", None, {_CHANGES: lambda: _render_changes(ctx)})
 
 
@@ -356,6 +412,7 @@ def _counts(entries: int, others: int, other: str, average: Decimal) -> str:
 
 def _render_category(ctx: AppContext, subject: str | None = None) -> None:
     frame = shell.frame("categories")
+    settlement = _settlement(ctx)
     # Derive the per-category spend from the details rather than issuing a second
     # true-cost aggregation over the same period (get_true_cost_by_category recomputes
     # what category_details already carries under "true_cost").
@@ -377,23 +434,31 @@ def _render_category(ctx: AppContext, subject: str | None = None) -> None:
         if category in known:
             choices.setdefault(category, Decimal("0"))
     options = sorted(choices, key=lambda key: choices[key], reverse=True)
-    if not options:
-        _render_nothing(ctx, frame, "No category spending found for this period.")
+    if not options or settlement.unverified == "no_entries":
+        _render_nothing(ctx, frame, settlement, "No category spending found for this period.")
         return
 
     if subject in options:
         st.session_state["selected_category"] = subject
     selected = frame.subject.selectbox("Category", options=options, key="selected_category")
-    members = _category_members(selected, ctx, hierarchy)
+    members = _category_members(selected, ctx, known)
     transactions = ctx.service.get_transactions(
-        start_date=ctx.start_date, end_date=ctx.end_date, categories=members, limit=5000
+        start_date=ctx.start_date, end_date=ctx.end_date, categories=members, limit=_ALL_ENTRIES
     )
     expense_transactions = _spend_universe_expenses(transactions)
 
     def cost(details: dict[str, dict[str, Decimal]], member: str) -> Decimal:
         return details.get(member, {}).get("true_cost", Decimal("0"))
 
+    def cost_in(span: answer.Span) -> Decimal:
+        details = _cached_details(str(ctx.db_path), span.start, span.end)
+        return sum((cost(details, member) for member in members), Decimal("0"))
+
     total = sum((cost(category_details, member) for member in members), Decimal("0"))
+    paid_back = sum(
+        (category_details.get(member, {}).get("offsets", Decimal("0")) for member in members),
+        Decimal("0"),
+    )
     count = len(expense_transactions)
     average = total / count if count else Decimal("0")
     merchants: dict[str, Decimal] = {}
@@ -401,20 +466,15 @@ def _render_category(ctx: AppContext, subject: str | None = None) -> None:
         merchant = txn.merchant or "Unknown"
         merchants[merchant] = merchants.get(merchant, Decimal("0")) + abs(txn.amount_signed)
 
-    spans = answer.split_period(ctx.start_date, ctx.end_date)
-    by_span = [_cached_details(str(ctx.db_path), span.start, span.end) for span in spans]
-    amounts = [
-        sum((cost(details, member) for member in members), Decimal("0")) for details in by_span
-    ]
-    settlement = period_settlement(
-        ctx.db_path, ctx.start_date, ctx.end_date, review_db=ctx.review_db
-    )
-    states = _month_states(spans, amounts, settlement)
+    split = answer.split_period(ctx.start_date, ctx.end_date)
+    by_span = [_cached_details(str(ctx.db_path), span.start, span.end) for span in split.spans]
+    amounts = [cost_in(span) for span in split.spans]
+    states = _month_states(split.spans, amounts, settlement)
     _render_band(
         ctx,
         frame,
         settlement,
-        working=_working(spans, amounts, states, total),
+        working=_working(split.spans, amounts, states),
         total=total,
         name=f"True cost of {selected}",
         counts=_counts(count, len(merchants), "merchant", average),
@@ -427,7 +487,7 @@ def _render_category(ctx: AppContext, subject: str | None = None) -> None:
         if len(members) > 1 and any(cost(details, member) for details in by_span)
     ]
     table.sort(key=lambda item: item[2], reverse=True)
-    _render_months(spans, states, settlement, table, (selected, amounts, total))
+    _render_months(split, states, settlement, table, (selected, amounts, total))
 
     def render_days() -> None:
         dow = _spending_by_dow(expense_transactions)
@@ -438,16 +498,22 @@ def _render_category(ctx: AppContext, subject: str | None = None) -> None:
         selected,
         count,
         {
-            _ENTRIES: lambda: render_table(transactions, height=500),
+            _ENTRIES: lambda: _render_entries(transactions, expense_transactions),
+            _BY_MONTH: lambda: _render_every_month(
+                ctx, settlement, selected, "True cost", cost_in, total
+            ),
             "Merchants": lambda: _render_merchant_table(merchants),
             "Days of the week": render_days,
             "Budget": lambda: _render_budget(ctx, selected),
             _CHANGES: lambda: _render_changes(ctx),
         },
+        paid_back="No total" if settlement.missing else answer.amount(paid_back),
     )
 
 
-def render_table(transactions: list, *, height: int) -> None:
+def render_table(transactions: list) -> None:
+    """As tall as its rows, up to a height that scrolls."""
+    height = min(500, 37 * (len(transactions) + 1) + 3)
     render_transaction_table(transactions, detailed=False, height=height)
 
 
@@ -463,6 +529,7 @@ def _merchant_spending(transactions: list) -> tuple[list, Decimal, dict[str, Dec
 
 def _render_merchant(ctx: AppContext, subject: str | None = None) -> None:
     frame = shell.frame("categories")
+    settlement = _settlement(ctx)
     merchant_spending = ctx.service.get_spending_by_merchant(
         ctx.start_date, ctx.end_date, top_n=200
     )
@@ -474,35 +541,35 @@ def _render_merchant(ctx: AppContext, subject: str | None = None) -> None:
         st.info("The merchant in this brief is no longer available in this database.")
         return
     options.extend(sorted(missing & available))
-    if not options:
-        _render_nothing(ctx, frame, "No merchants found.")
+    if not options or settlement.unverified == "no_entries":
+        _render_nothing(ctx, frame, settlement, "No merchants found.")
         return
 
     if subject in options:
         st.session_state["selected_merchant"] = subject
     selected = frame.subject.selectbox("Merchant", options=options, key="selected_merchant")
-    txns = ctx.service.get_merchant_transactions(selected, ctx.start_date, ctx.end_date, limit=5000)
+    txns = ctx.service.get_merchant_transactions(
+        selected, ctx.start_date, ctx.end_date, limit=_ALL_ENTRIES
+    )
     expenses, total, category_totals = _merchant_spending(txns)
     average = total / len(expenses) if expenses else Decimal("0")
 
-    spans = answer.split_period(ctx.start_date, ctx.end_date)
+    split = answer.split_period(ctx.start_date, ctx.end_date)
     trend = {
         row["period"]: Decimal(row["amount"])
         for row in ctx.service.get_merchant_spending_trend(selected, ctx.start_date, ctx.end_date)
     }
-    amounts = [
-        sum((trend.get(month, Decimal("0")) for month in span.months()), Decimal("0"))
-        for span in spans
-    ]
-    settlement = period_settlement(
-        ctx.db_path, ctx.start_date, ctx.end_date, review_db=ctx.review_db
-    )
-    states = _month_states(spans, amounts, settlement)
+
+    def spent_in(span: answer.Span) -> Decimal:
+        return sum((trend.get(month, Decimal("0")) for month in span.months()), Decimal("0"))
+
+    amounts = [spent_in(span) for span in split.spans]
+    states = _month_states(split.spans, amounts, settlement)
     _render_band(
         ctx,
         frame,
         settlement,
-        working=_working(spans, amounts, states, total),
+        working=_working(split.spans, amounts, states),
         total=total,
         name=f"Spent at {selected}",
         counts=_counts(len(expenses), len(category_totals), "category", average),
@@ -526,7 +593,10 @@ def _render_merchant(ctx: AppContext, subject: str | None = None) -> None:
         selected,
         len(expenses),
         {
-            _ENTRIES: lambda: render_table(txns, height=560),
+            _ENTRIES: lambda: _render_entries(txns, expenses),
+            _BY_MONTH: lambda: _render_every_month(
+                ctx, settlement, selected, "Spent", spent_in, total
+            ),
             _CHANGES: lambda: _render_changes(ctx),
         },
         counted_as="This is what you spent there, before any refund or repayment.",
