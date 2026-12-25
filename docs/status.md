@@ -9,11 +9,13 @@ index](README.md) were added on 25 Nov 2026.
 ## Version 1.12.0
 
 Overview and Categories are redrawn, in black and white, light and dark. The other pages
-take the same look and keep their layout.
+take the same look and keep their layout. The sidebar is gone: a menu at the top opens
+every page, the period stands beside the page's title, and the database field and the
+ledger's state are at the foot.
 
-- Both pages open with one sum and its answer. The answer stands on black only when the
-  imported statements cover the whole period and nothing in it waits for review.
-  Otherwise the page says why it is not settled and what to do next.
+- Both pages open with one sum and its answer. The answer stands on a solid block, black
+  in light and white in dark, only when the imported statements cover the whole period
+  and nothing in it waits for review. Otherwise the page says why it is not settled.
 - Some figures change, because version 1.11.3 and earlier got them wrong. On Categories, a
   parent category now includes entries filed directly under it, so some totals go up. A
   category or merchant with more than 5,000 entries counts all of them. With no income in
@@ -31,16 +33,17 @@ What else changed, and which versions it concerns:
 - `ledger proposals undo` without `--after-revision` is now a merchant-rule undo. For a
   planning proposal it exits 1 with `reviewed_revision_required` instead of a usage
   error. `ledger proposals list` can return the new merchant-rule status `undone`.
-- `ledger connect` says what a connected AI client can read before it prints the
-  client's entry. Version 1.11.3 and earlier said so only in the documentation.
+- New: `ledger connect` says what a connected AI client can read, then prints the entry
+  to add to the client's settings. Version 1.11.3 and earlier said so only in the documentation.
 - The dependency audit accepts one reviewed finding, CVE-2026-137940 in Pillow 13.0.0,
   because no fixed Pillow exists yet and Ledger does not use the affected feature. The
   audit fails again once the advisory lists a fix, and after 31 March 2027 in any case;
   update Pillow and remove the exception then.
 - The dashboard's browser tab shows Ledger's icon. Version 1.11.3 and earlier gave it
   an image address that does not exist. The icon stands on pure black.
-- Overview's help text said that a reward lowers true cost. It never did: cashback, rewards
-  and rebates are left out of income, and true cost stays as it is. Only the words changed.
+- Overview's help text said that a reward lowers true cost. It doesn't: credits that
+  Ledger recognises as cashback, rewards or rebates are left out of income, and true cost
+  stays as it is. Only the words changed.
   The wrong words are in version 1.11.3 and earlier.
 - The locked opentelemetry-api moves from 1.45.1 to 1.45.2, which fixes CVE-2026-126360, a
   denial of service through a crafted trace header. Version 1.11.3 locks the affected one.
