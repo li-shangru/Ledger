@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import io
 import json
 import os
 import re
@@ -13,7 +14,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urljoin
 
 from ledger.utils.private_files import ensure_private_dir, private_atomic_binary
@@ -91,26 +92,28 @@ MUTATING_BUTTON_LABELS = {
 OVERVIEW_TEXT = ("Adjusted income", "True cost", "Where the money went", "What is counted")
 CATEGORIES_TEXT = ("Category", "Merchant", "What is counted")
 # Overview and Categories open on their answer. Everything behind it opens on request,
-# and each of these words must bring back what the page used to show at once.
+# and each of these words must bring back what the page used to show at once. The section
+# itself must hold every expected text; a bar parts two that depend on the data.
 HOW_TEXT = "How each amount is worked out"
 OVERVIEW_SECTIONS: dict[str, tuple[str, ...]] = {
     "Merchants": ("Savings Opportunities",),
-    "Income": (),
+    "Income": ("Source",),
     "Cash flow by month": ("Movement",),
     "Unusual entries": ("Reporting Signals", "Recurring Costs", "Anomalies", "Largest Category"),
-    "Changes by category": (),
-    "Financial health score": (),
+    "Changes by category": ("prior period",),
+    "Financial health score": ("has been computed|as of",),
     "Plans and budgets": ("Planning Readiness", "Active Goals", "Health Score"),
     "Financial brief": ("Evidence freshness and coverage",),
     "Evidence": ("Audit", "Quality", "Snapshot", "Pending Review", "Last Import"),
     HOW_TEXT: ("How these numbers are calculated", "Explain this number"),
 }
 CATEGORIES_SECTIONS: dict[str, tuple[str, ...]] = {
-    "Entries": (),
-    "Merchants": (),
+    "Entries": ("Description",),
+    "Month by month": ("True cost",),
+    "Merchants": ("Amount",),
     "Days of the week": ("Monday",),
-    "Budget": (),
-    "Changes since the period before": (),
+    "Budget": ("remaining|No budget is set",),
+    "Changes since the period before": ("No category changed|Previous",),
     HOW_TEXT: ("Period", "Rows", "Snapshot"),
 }
 PRIORITY_REVIEW_EVIDENCE_TEXT = (
@@ -428,6 +431,55 @@ def _select_all_time(page) -> None:
     expect(period).to_have_attribute("aria-expanded", "false")
 
 
+def _assert_section_holds(page, expected: tuple[str, ...], label: str) -> None:
+    """Look inside the opened section only. A table's cells are drawn on a canvas, whose
+    text is read from what it holds for a screen reader."""
+    try:
+        page.wait_for_function(
+            """(expected) => {
+                const section = document.querySelector(".st-key-section_opened");
+                const text = (section ? section.textContent : "").toLowerCase();
+                return expected.every((item) =>
+                    item.toLowerCase().split("|").some((option) => text.includes(option)));
+            }""",
+            arg=list(expected),
+            timeout=15_000,
+        )
+    except Exception as exc:
+        raise AssertionError(f"{label} does not hold: {expected!r}") from exc
+
+
+def figure_stands_out(picture: bytes) -> bool:
+    """Whether a picture of the answer shows a figure apart from what lies behind it."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(picture)) as image:
+        darkest, lightest = cast(tuple[int, int], image.convert("L").getextrema())
+    return lightest - darkest >= 128
+
+
+def _assert_answer_stands_out(page, base_url: str) -> dict[str, Any]:
+    """The figure is legible on the black of a settled answer and on the plain page.
+
+    The disposable ledger holds one of the two states, so the other is reached by the
+    one class that tells them apart. It exercises the stylesheet, not the judgment.
+    """
+    page.goto(_route_url(base_url, OVERVIEW_ROUTE), wait_until="domcontentloaded")
+    figure = page.locator(".sum-band .big")
+    figure.wait_for(timeout=15_000)
+    _wait_for_streamlit_idle(page)
+    for state in ("open", "settled"):
+        page.evaluate(
+            """(state) => {
+                document.querySelector(".sum-band").className = `sum-band ${state}`;
+            }""",
+            state,
+        )
+        if not figure_stands_out(figure.screenshot()):
+            raise AssertionError(f"The answer can't be told from its background when {state}")
+    return {"interaction": "Overview -> answer on both backgrounds"}
+
+
 def _assert_opened_sections(
     page,
     route: SmokeRoute,
@@ -447,7 +499,7 @@ def _assert_opened_sections(
         opener.click()
         opened.get_by_role("heading", name=name, exact=True).wait_for(timeout=15_000)
         _wait_for_streamlit_idle(page)
-        _assert_body_contains(page, expected, f"{route.label} -> {name}")
+        _assert_section_holds(page, expected, f"{route.label} -> {name}")
         banned_tokens = detect_banned_tokens(_body_text(page))
         if banned_tokens:
             raise AssertionError(f"{route.label} -> {name}: {', '.join(banned_tokens)}")
@@ -802,8 +854,10 @@ def run_smoke(
             page.set_viewport_size({"width": 390, "height": 844})
             for route in SMOKE_ROUTES:
                 results.append(_assert_route(page, route, base_url, screenshot_dir, "mobile"))
+            results.append(_assert_answer_stands_out(page, base_url))
 
             page.set_viewport_size({"width": 1280, "height": 900})
+            results.append(_assert_answer_stands_out(page, base_url))
             results.append(_assert_menu(page, base_url))
             for route, sections in (
                 (OVERVIEW_ROUTE, OVERVIEW_SECTIONS),
