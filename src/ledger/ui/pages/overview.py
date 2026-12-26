@@ -327,12 +327,14 @@ def _render_metric_definitions() -> None:
     """
     with st.expander("How these numbers are calculated", expanded=True):
         st.markdown(
-            "**Offsets** pair a refund, reimbursement, or reward with the expense it "
+            "**Offsets** pair a refund or reimbursement with the expense it "
             "cancels, so a \\$140 counselling fee reimbursed later nets to \\$0 rather "
             "than counting as both spending and income.\n\n"
             "- **Adjusted Income** — income minus the credits that were matched to an "
-            "expense as an offset (those are not new money).\n"
-            "- **True Cost** — spending minus the offsets applied to it. Excludes "
+            "expense as an offset, and minus cashback, rewards and rebates (none of these "
+            "is new money).\n"
+            "- **True Cost** — spending minus the offsets applied to it. Cashback, "
+            "rewards and rebates don\u2019t lower it. Excludes "
             "transfers and other categories flagged as not-spending.\n"
             "- **Adjusted Net** — Adjusted Income minus True Cost.\n\n"
             "The **Transactions** page deliberately reports the RAW totals for the "

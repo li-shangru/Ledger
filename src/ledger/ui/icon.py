@@ -9,7 +9,7 @@ TAB_ICON = (
     '<clipPath id="t">'
     '<rect width="120" height="120" rx="27"/>'
     "</clipPath>"
-    '<rect width="120" height="120" rx="27" fill="#111111"/>'
+    '<rect width="120" height="120" rx="27" fill="#000000"/>'
     '<path d="M24.4 -9V103l17.8 -19 17.8 19 17.8 -19 17.8 19V-9" clip-path="url(#t)" fill="none" stroke="#f9ba52" stroke-width="11.25" stroke-linejoin="round"/>'
     '<rect x="41.25" y="37.5" width="37.5" height="22.5" rx="1.6" fill="#ffffff"/>'
     "</svg>"

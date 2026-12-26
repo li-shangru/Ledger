@@ -10,7 +10,7 @@ No owner financial query or import is routed through this developer workflow.
 
 ## Installation
 
-Ledger 1.11.2 requires Python 3.14. Its local read and proposal-write servers use
+Ledger 1.12.0 requires Python 3.14. Its local read and proposal-write servers use
 the stable MCP Python SDK 2.2. For the portable core CLI and MCP installation:
 
 ```bash

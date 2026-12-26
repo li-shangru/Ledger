@@ -85,7 +85,7 @@ Preserve append-only schedule history and conditional undo of the affected recor
 - [Status](docs/status.md) records the current public source state.
 - [Decisions](docs/decisions/README.md) explains where to record decisions and their rationale.
 - [Repository knowledge](docs/knowledge.md) is where Ledger-specific lessons go. Record
-  lessons used by two or more projects in the maintainer’s Atelier shared knowledge.
+  lessons used by two or more projects in the maintainer’s Manual shared knowledge.
 
 Quick tests depend on the change. For CSV profiles and adapters, run
 `.venv/bin/pytest tests/test_csv_profiles.py tests/test_import_adapters.py`.

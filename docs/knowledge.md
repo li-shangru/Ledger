@@ -13,5 +13,5 @@ Start with the guide closest to the change.
 - [Query provenance and coverage](agent/factory/knowledge/query-provenance.md)
 - [Staged publication and recovery](agent/factory/knowledge/publication-recovery.md)
 
-The maintainer’s Atelier shared knowledge covers Git and GitHub, Python environments and synthetic tests,
+The maintainer’s Manual shared knowledge covers Git and GitHub, Python environments and synthetic tests,
 verification and artifact identity, and private runtime and evidence.
