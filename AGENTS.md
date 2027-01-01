@@ -123,6 +123,9 @@ path safety, approval, publication, and recovery. Verify the intended failure be
 the smallest coherent fix. For prose-only edits, inspect the diff and referenced
 paths; add a test only for a concrete load-bearing contract.
 
+On a computer without macOS 26, follow
+[its own section](docs/agent/development.md#without-macos-26).
+
 Run relevant focused checks first. Before local integration, run the full synthetic
 freeze gate from this checkout:
 

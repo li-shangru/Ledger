@@ -131,13 +131,13 @@ jobs:
   # Fast feedback where no Mac is at hand. It doesn't replace the source gate: the
   # dashboard smoke test, the downstream wheels, packaging and the environment need macOS 26.
   quick:
-    name: Quick check (${{ matrix.part }} of 6)
+    name: Quick check (${{ matrix.part }} of 8)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,5 +178,12 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: |
-          ls tests/test_*.py | awk -v part="$PART" 'NR % 6 == part - 1' > "$RUNNER_TEMP/files"
-          xargs pytest -q -p no:cacheprovider --durations=10 < "$RUNNER_TEMP/files"
+          ls tests/test_*.py | awk -v part="$PART" 'NR % 8 == part - 1' > "$RUNNER_TEMP/files"
+          # Left out: the exact lock, the built wheel and the dashboard smoke script need the macOS environment, and
+          # one writer test expects a new file never to reuse an inode number, as APFS does and ext4 doesn't.
+          xargs pytest -q -p no:cacheprovider \
+            --deselect tests/test_environment_check.py::test_live_non_editable_environment_exactly_matches_lock \
+            --deselect tests/test_version.py::test_built_wheel_metadata_targets_only_python_3_14 \
+            --deselect tests/test_ui_smoke.py::test_ui_smoke_script_help_exits_successfully \
+            --deselect tests/test_budgets_p7_fix.py::test_budget_writer_serializes_with_an_ordinary_competing_sqlite_writer \
+            < "$RUNNER_TEMP/files"
