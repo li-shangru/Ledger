@@ -1274,7 +1274,7 @@ def test_a_restamp_and_an_import_are_told_apart_by_the_stamps_under_one_boundary
 
         # The restamp itself: every row in both counted tables, forward of the
         # boundary, exactly as a promote leaves them.
-        restamped = "2027-01-01 00:00:00.000000"
+        restamped = (boundary + timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S.%f")
         with closing(sqlite3.connect(db_path)) as conn:
             conn.execute("UPDATE transactions SET imported_at = ?", (restamped,))
             conn.execute("UPDATE statement_coverage SET imported_at = ?", (restamped,))

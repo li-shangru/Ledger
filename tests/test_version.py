@@ -91,7 +91,7 @@ def test_package_declares_current_stable_dependency_lines() -> None:
     expected = {
         "mcp": "<3,>=2.2",
         "rich": "<16,>=15.0",
-        "pyarrow": "<26,>=25.0.1",
+        "pyarrow": "<27,>=26.0.1",
         "typer": "<1,>=0.27",
         "pandas": "<4,>=3.0",
         "sqlalchemy": "<3,>=2.0.52",

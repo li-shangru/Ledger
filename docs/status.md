@@ -6,6 +6,15 @@ covers supported workflows and setup.
 The standard documentation entry points around the [existing documentation
 index](README.md) were added on 25 Nov 2026.
 
+## After 1.12.0, not released
+
+- pyarrow moves from 25.0.1 to 26.0.1, and the accepted range from 25 to 26. It fixes
+  CVE-2026-111497, a memory error in the Brotli decoder that pyarrow carries: a crafted
+  compressed file could crash the process or run code. Ledger writes Parquet files but
+  opens none, and it never uses Brotli. Version 1.12.0 locks the affected pyarrow.
+- A test used 1 January 2027 as a moment in the future, so the source checks of 1.12.0 fail
+  from that day on. It now counts from its own start. Only the test was wrong.
+
 ## Version 1.12.0
 
 Overview and Categories are redrawn, in black and white, light and dark. The other pages
