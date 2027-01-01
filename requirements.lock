@@ -62,7 +62,7 @@ polars-runtime-32==1.43.2
 polars==1.43.2
 protobuf==7.35.1
 py-serializable==2.1.0
-pyarrow==25.0.1
+pyarrow==26.0.1
 pycparser==3.0
 pydantic==2.13.4
 pydantic_core==2.46.4

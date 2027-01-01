@@ -21,7 +21,7 @@ def test_dependency_contract_selects_verified_runtime_wheels_and_security_fixes(
 
     assert str(dependencies["streamlit"].specifier) == "==1.66.1"
     assert str(dependencies["playwright"].specifier) == "==1.62.0+ledger.1"
-    assert str(dependencies["pyarrow"].specifier) == "<26,>=25.0.1"
+    assert str(dependencies["pyarrow"].specifier) == "<27,>=26.0.1"
     assert pins["streamlit"] == "1.66.1"
     assert pins["pillow"] == "13.0.0"
     assert pins["mcp"] == pins["mcp-types"] == "2.2.0"
@@ -29,7 +29,7 @@ def test_dependency_contract_selects_verified_runtime_wheels_and_security_fixes(
     assert pins["pyjwt"] == "2.15.1"
     assert pins["urllib3"] == "2.8.0"
     assert pins["playwright"] == "1.62.0+ledger.1"
-    assert pins["pyarrow"] == "25.0.1"
+    assert pins["pyarrow"] == "26.0.1"
     assert pins["starlette"] == "1.6.0"
     assert pins["websockets"] == "17.0.1"
     assert pins["pyee"] == "14.0.0"
