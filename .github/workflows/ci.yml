@@ -127,3 +127,69 @@ jobs:
 
       - name: Verify fresh synthetic MCP processes
         run: .venv/bin/python -I scripts/ledger_delivery.py _probe
+
+  # Fast feedback where no Mac is at hand. It doesn't replace the source gate: the
+  # dashboard smoke test, the downstream wheels, packaging and the environment need macOS 26.
+  quick:
+    name: Quick check (${{ matrix.part }} of 8)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python tooling
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.5"
+          enable-cache: false
+
+      - name: Install the lock without the macOS Playwright build
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/runtime" "$RUNNER_TEMP/tmp"
+          {
+            echo "LEDGER_HOME=$RUNNER_TEMP/runtime"
+            echo "TMPDIR=$RUNNER_TEMP/tmp"
+            echo "PYTHONDONTWRITEBYTECODE=1"
+          } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          uv venv --python 3.14 "$RUNNER_TEMP/venv"
+          export VIRTUAL_ENV="$RUNNER_TEMP/venv"
+          grep -v '^playwright==' requirements.lock > "$RUNNER_TEMP/linux.lock"
+          uv pip install --no-deps --only-binary :all: -r "$RUNNER_TEMP/linux.lock"
+          uv pip install --no-deps --no-build-isolation -e .
+
+      - name: Lint and types
+        if: matrix.part == 1
+        run: |
+          ruff check src/ledger streamlit_app.py tests
+          ruff format --check src/ledger streamlit_app.py tests
+          mypy --check-untyped-defs src/ledger
+
+      - name: Tests
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          ls tests/test_*.py | awk -v part="$PART" 'NR % 8 == part - 1' > "$RUNNER_TEMP/files"
+          # Left out: the exact lock and the dashboard smoke script need the macOS environment. The
+          # statement audit's help would build a second environment without the lock, and the built
+          # wheel's test expects one in .venv. One writer test expects that a new file never gets
+          # the number of one just deleted, which ext4 doesn't promise.
+          xargs pytest -q -p no:cacheprovider \
+            --deselect tests/test_environment_check.py::test_live_non_editable_environment_exactly_matches_lock \
+            --deselect tests/test_statement_audit.py::test_audit_statements_script_help_exits_successfully \
+            --deselect tests/test_version.py::test_built_wheel_metadata_targets_only_python_3_14 \
+            --deselect tests/test_ui_smoke.py::test_ui_smoke_script_help_exits_successfully \
+            --deselect tests/test_budgets_p7_fix.py::test_budget_writer_serializes_with_an_ordinary_competing_sqlite_writer \
+            < "$RUNNER_TEMP/files"

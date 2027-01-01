@@ -61,6 +61,14 @@ Repository wrappers bootstrap only the profile they need: `import-pdf-inbox` and
 this checkout's `.venv` and build required wheels. It does not make an unsupported
 platform supported or grant permission to modify global clients.
 
+### Without macOS 26
+
+On another computer, including an agent's cloud machine, don't build this environment: edit,
+push a branch and open a pull request. GitHub answers twice. **Quick check** runs lint, types
+and nearly all tests on Linux in under ten minutes, without the macOS Playwright build. **Source gate**
+runs the complete gate on macOS 26 and is the one that decides. Read the failures in
+their logs. Local delivery, installed clients and release tags need a configured Mac.
+
 ## Lockfiles
 `requirements.lock` is the canonical tracked lockfile used for reproducible installs.
 It is a local interpreter/platform-specific freeze (Python 3.14 on macOS 26 arm64),
@@ -121,7 +129,7 @@ synchronize client Skills.
 
 The [GitHub source workflow](../../.github/workflows/ci.yml) runs this complete
 synthetic UI gate and fresh MCP probes on macOS 26 arm64 for pushes and pull
-requests to `main`. It installs the exact lock and verified downstream wheels,
+requests to `main`. Its Source gate job installs the exact lock and verified downstream wheels,
 uses temporary directories outside the checkout, and has read-only repository
 permissions. It does not use a private financial runtime or configure clients.
 
