@@ -138,6 +138,9 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,7 +168,7 @@ jobs:
           export VIRTUAL_ENV="$RUNNER_TEMP/venv"
           grep -v '^playwright==' requirements.lock > "$RUNNER_TEMP/linux.lock"
           uv pip install --no-deps --only-binary :all: -r "$RUNNER_TEMP/linux.lock"
-          uv pip install --no-deps -e .
+          uv pip install --no-deps --no-build-isolation -e .
 
       - name: Lint and types
         if: matrix.part == 1
@@ -179,10 +182,13 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           ls tests/test_*.py | awk -v part="$PART" 'NR % 8 == part - 1' > "$RUNNER_TEMP/files"
-          # Left out: the exact lock, the built wheel and the dashboard smoke script need the macOS environment, and
-          # one writer test expects a new file never to reuse an inode number, as APFS does and ext4 doesn't.
+          # Left out: the exact lock and the dashboard smoke script need the macOS environment. The
+          # statement audit's help would build a second environment without the lock, and the built
+          # wheel's test expects one in .venv. One writer test expects that a new file never gets
+          # the number of one just deleted, which ext4 doesn't promise.
           xargs pytest -q -p no:cacheprovider \
             --deselect tests/test_environment_check.py::test_live_non_editable_environment_exactly_matches_lock \
+            --deselect tests/test_statement_audit.py::test_audit_statements_script_help_exits_successfully \
             --deselect tests/test_version.py::test_built_wheel_metadata_targets_only_python_3_14 \
             --deselect tests/test_ui_smoke.py::test_ui_smoke_script_help_exits_successfully \
             --deselect tests/test_budgets_p7_fix.py::test_budget_writer_serializes_with_an_ordinary_competing_sqlite_writer \

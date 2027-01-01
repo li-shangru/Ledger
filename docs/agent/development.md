@@ -129,7 +129,7 @@ synchronize client Skills.
 
 The [GitHub source workflow](../../.github/workflows/ci.yml) runs this complete
 synthetic UI gate and fresh MCP probes on macOS 26 arm64 for pushes and pull
-requests to `main`. It installs the exact lock and verified downstream wheels,
+requests to `main`. Its Source gate job installs the exact lock and verified downstream wheels,
 uses temporary directories outside the checkout, and has read-only repository
 permissions. It does not use a private financial runtime or configure clients.
 
