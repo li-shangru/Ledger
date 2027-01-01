@@ -127,3 +127,46 @@ jobs:
 
       - name: Verify fresh synthetic MCP processes
         run: .venv/bin/python -I scripts/ledger_delivery.py _probe
+
+  # Fast feedback where no Mac is at hand. It doesn't replace the source gate: the UI,
+  # the downstream wheels, packaging and the environment check need macOS 26.
+  quick:
+    name: Quick check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Python tooling
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.5"
+          enable-cache: false
+
+      - name: Install the lock without the macOS Playwright build
+        run: |
+          umask 077
+          mkdir "$RUNNER_TEMP/runtime" "$RUNNER_TEMP/tmp"
+          {
+            echo "LEDGER_HOME=$RUNNER_TEMP/runtime"
+            echo "TMPDIR=$RUNNER_TEMP/tmp"
+            echo "PYTHONDONTWRITEBYTECODE=1"
+            echo "VIRTUAL_ENV=$RUNNER_TEMP/venv"
+            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          } >> "$GITHUB_ENV"
+          uv venv --python 3.14 "$RUNNER_TEMP/venv"
+          grep -v '^playwright==' requirements.lock > "$RUNNER_TEMP/linux.lock"
+          export VIRTUAL_ENV="$RUNNER_TEMP/venv"
+          uv pip install --no-deps --only-binary :all: -r "$RUNNER_TEMP/linux.lock"
+          uv pip install --no-deps -e .
+
+      - name: Lint, types and tests
+        run: |
+          ruff check src/ledger streamlit_app.py tests
+          ruff format --check src/ledger streamlit_app.py tests
+          mypy --check-untyped-defs src/ledger scripts/ledger_delivery.py
+          pytest -q -p no:cacheprovider --maxfail=60
