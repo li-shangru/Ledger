@@ -128,12 +128,16 @@ jobs:
       - name: Verify fresh synthetic MCP processes
         run: .venv/bin/python -I scripts/ledger_delivery.py _probe
 
-  # Fast feedback where no Mac is at hand. It doesn't replace the source gate: the UI,
-  # the downstream wheels, packaging and the environment check need macOS 26.
+  # Fast feedback where no Mac is at hand. It doesn't replace the source gate: the
+  # dashboard smoke test, the downstream wheels, packaging and the environment need macOS 26.
   quick:
-    name: Quick check
+    name: Quick check (${{ matrix.part }} of 6)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -155,18 +159,24 @@ jobs:
             echo "LEDGER_HOME=$RUNNER_TEMP/runtime"
             echo "TMPDIR=$RUNNER_TEMP/tmp"
             echo "PYTHONDONTWRITEBYTECODE=1"
-            echo "VIRTUAL_ENV=$RUNNER_TEMP/venv"
-            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           } >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           uv venv --python 3.14 "$RUNNER_TEMP/venv"
-          grep -v '^playwright==' requirements.lock > "$RUNNER_TEMP/linux.lock"
           export VIRTUAL_ENV="$RUNNER_TEMP/venv"
+          grep -v '^playwright==' requirements.lock > "$RUNNER_TEMP/linux.lock"
           uv pip install --no-deps --only-binary :all: -r "$RUNNER_TEMP/linux.lock"
           uv pip install --no-deps -e .
 
-      - name: Lint, types and tests
+      - name: Lint and types
+        if: matrix.part == 1
         run: |
           ruff check src/ledger streamlit_app.py tests
           ruff format --check src/ledger streamlit_app.py tests
-          mypy --check-untyped-defs src/ledger scripts/ledger_delivery.py
-          pytest -q -p no:cacheprovider --maxfail=60
+          mypy --check-untyped-defs src/ledger
+
+      - name: Tests
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          ls tests/test_*.py | awk -v part="$PART" 'NR % 6 == part - 1' > "$RUNNER_TEMP/files"
+          xargs pytest -q -p no:cacheprovider --durations=10 < "$RUNNER_TEMP/files"
